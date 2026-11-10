@@ -8,7 +8,7 @@ lastUpdated: 2026-09-22
 
 > Model Context Protocol server with 123 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, and context source operations.
 >
-> Source of truth: `open-sse/mcp-server/server.ts` computes **110 unique tools** with `countUniqueMcpTools()`: 45 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, `omniroute_radar_catalog`, and `omniroute_x_search`), plus memory (3), skills (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), and two RTK-only compression tools.
+> Source of truth: `open-sse/mcp-server/server.ts` computes **123 unique tools** with `countUniqueMcpTools()`: 45 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, `omniroute_radar_catalog`, `omniroute_tool_search`, and `omniroute_pick_fastest_model`), plus memory (3), skills (4), agent skills (3), catalog (4), skill discovery (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), script vault (5), and compression/CCR/RTK definitions (13; overlapping names are de-duplicated).
 
 ## Installation
 
@@ -21,8 +21,8 @@ omniroute --mcp
 Or via the open-sse transport:
 
 ```bash
-# HTTP streamable transport (port 20130)
-omniroute --dev  # MCP auto-starts on /mcp endpoint
+# HTTP streamable transport (dashboard server, default port 20128)
+omniroute --dev  # MCP auto-starts on /api/mcp/stream endpoint
 ```
 
 The HTTP transports (`sse` / `streamable-http`, served in-process by the dashboard server) are
@@ -232,13 +232,13 @@ curl -X DELETE http://localhost:20128/api/settings/notion
 
 ## Agent Skill Catalog Tools (3)
 
-Defined in `open-sse/mcp-server/tools/agentSkillTools.ts`. Backed by `src/lib/agentSkills/catalog`. These tools expose the 45-entry Agent Skills documentation catalog to MCP clients and external agents. Scope: `read:catalog`.
+Defined in `open-sse/mcp-server/tools/agentSkillTools.ts`. Backed by `src/lib/agentSkills/catalog`. These tools expose the 46-entry Agent Skills documentation catalog to MCP clients and external agents. Scope: `read:catalog`.
 
-| Tool                              | Scopes         | Description                                                                                                                |
-| :-------------------------------- | :------------- | :------------------------------------------------------------------------------------------------------------------------- |
-| `omniroute_agent_skills_list`     | `read:catalog` | List all 45 agent skills with optional `category` (api\|cli) and `area` filters; returns metadata + coverage               |
-| `omniroute_agent_skills_get`      | `read:catalog` | Get full metadata + SKILL.md content for a single skill by canonical `id`                                                  |
-| `omniroute_agent_skills_coverage` | `read:catalog` | Coverage stats: how many of the 23 API, 21 CLI and 1 config skills have SKILL.md files on the filesystem vs catalog totals |
+| Tool                              | Scopes         | Description                                                                                                                                                                                                                        |
+| :-------------------------------- | :------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `omniroute_agent_skills_list`     | `read:catalog` | List all 46 agent skills with optional `category` (api\|cli) and `area` filters; returns metadata + coverage                                                                                                                       |
+| `omniroute_agent_skills_get`      | `read:catalog` | Get full metadata + SKILL.md content for a single skill by canonical `id`                                                                                                                                                          |
+| `omniroute_agent_skills_coverage` | `read:catalog` | Coverage stats: how many catalog entries have SKILL.md files on the filesystem vs catalog totals (46 catalog entries: 23 in `API_SKILL_IDS`, 21 in `CLI_SKILL_IDS`, 1 config, 1 external — `src/lib/agentSkills/catalog.ts:20-70`) |
 
 ## Skill Hub Tools (7)
 
@@ -260,7 +260,7 @@ See [AGENT-SKILLS.md](./AGENT-SKILLS.md) for the full catalog and how external a
 
 ## Related Frameworks (v3.8.0)
 
-The MCP tool inventory above (110 unique tools, computed by `countUniqueMcpTools()`) is intentionally
+The MCP tool inventory above (123 unique tools, computed by `countUniqueMcpTools()`) is intentionally
 scoped to runtime routing/cache/compression/memory/skills/proxy/context-source operations. Two adjacent
 frameworks ship alongside the MCP server in v3.8.0 and are documented separately:
 
@@ -300,8 +300,9 @@ a guardrail **before** it ever reaches the MCP scope enforcement layer.
 | `/api/mcp/stream`      | `POST`/`GET`/`DELETE` | Streamable HTTP transport (uses `mcp-session-id` header; `DELETE` ends the session)                 | API key + scopes           |
 | `/api/mcp/audit`       | `GET`                 | Audit log entries from `mcp_tool_audit` (filters: `limit`, `offset`, `tool`, `success`, `apiKeyId`) | Management                 |
 | `/api/mcp/audit/stats` | `GET`                 | Aggregated audit stats (`totalCalls`, `successRate`, `avgDurationMs`, top tools)                    | Management                 |
+| `/api/mcp/restart`     | `POST`                | Resets active `sse`/`streamable-http` sessions so the next request re-initializes cleanly           | Management                 |
 
-Source files: `src/app/api/mcp/{status,tools,sse,stream,audit,audit/stats}/route.ts`.
+Source files: `src/app/api/mcp/{status,tools,sse,stream,audit,audit/stats,restart}/route.ts`.
 
 Both SSE and Streamable HTTP transports are blocked until the MCP server is enabled in Settings (`mcpEnabled`) and the appropriate `mcpTransport` is selected. If the wrong transport is configured the route returns HTTP 400 with a hint to switch settings.
 
@@ -557,7 +558,7 @@ The heartbeat snapshot contains:
   "transport": "stdio",
   "scopesEnforced": false,
   "allowedScopes": [],
-  "toolCount": 110
+  "toolCount": 123
 }
 ```
 
@@ -565,12 +566,22 @@ The heartbeat snapshot contains:
 
 ## Audit Logging
 
-Every tool call is logged to the SQLite `mcp_tool_audit` table by `open-sse/mcp-server/audit.ts`:
+Tool calls are logged to the SQLite `mcp_tool_audit` table by `open-sse/mcp-server/audit.ts`:
 
-- Tool name, arguments (hashed/truncated as per-tool `auditLevel`), result
-- Duration in ms, success/failure flag, error message (when applicable)
-- API key hash, timestamp
-- Scope denials are logged as `scope_denied:<reason>` with the missing scope list
+- Tool name, arguments (hashed/truncated), result summary
+- Duration in ms, success/failure flag, error code
+- API key id (resolved caller), timestamp
+- Scope denials are logged as `scope_denied:<reason>` with the missing scope list (from `withScopeEnforcement`)
+
+> **Coverage caveat (measured 2026-12-17):** explicit `logToolCall()` calls cover ~40 of
+> the 123 registered tools (the canonical `MCP_TOOLS` set plus the compression/CCR/RTK,
+> `pick_fastest_model`, and `radar_catalog` handlers). The module collections registered
+> through the generic `withScopeEnforcement` wrapper in `server.ts` — memory (3), skills (4),
+> agent skills (3), catalog (4), skill discovery (4), GitHub skills (3), pool (6),
+> gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), script vault (5)
+> — plus `omniroute_tool_search` do NOT call `logToolCall` on the success path; only
+> scope denials are recorded for them. Treat the audit table as complete for the canonical
+> tool set, not for every registered tool.
 
 Use the dashboard or the `/api/mcp/audit` and `/api/mcp/audit/stats` REST endpoints to inspect recent calls.
 

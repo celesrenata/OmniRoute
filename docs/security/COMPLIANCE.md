@@ -39,6 +39,7 @@ pattern. Confirmed in-tree action types include:
 | `provider.credentials.created`       | `src/app/api/providers/route.ts`        |
 | `provider.credentials.updated`       | `src/app/api/providers/[id]/route.ts`   |
 | `provider.credentials.revoked`       | `src/app/api/providers/[id]/route.ts`   |
+| `provider.credentials.batch_updated` | `src/app/api/providers/route.ts`        |
 | `provider.credentials.batch_revoked` | `src/app/api/providers/route.ts`        |
 | `sync.token.created`                 | `src/app/api/sync/tokens/route.ts`      |
 | `sync.token.revoked`                 | `src/app/api/sync/tokens/[id]/route.ts` |

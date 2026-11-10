@@ -18,21 +18,20 @@ keep failing.
 
 ## Supported Events
 
-The `WebhookEvent` type (`src/lib/webhooks/eventDescriptions.ts`, consumed by `src/lib/webhookDispatcher.ts`) currently models exactly four events:
+The `WebhookEvent` type (`src/lib/webhooks/eventDescriptions.ts`, consumed by `src/lib/webhookDispatcher.ts`) currently models exactly six events:
 
-| Event               | Fires when                                         |
-| ------------------- | -------------------------------------------------- |
-| `request.completed` | A proxied request completes successfully           |
-| `request.failed`    | A proxied request fails after all retries/fallback |
-| `quota.exceeded`    | An API key crosses a budget/quota threshold        |
-| `test.ping`         | Synthetic event used by the test endpoint          |
+| Event                  | Fires when                                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `request.completed`    | A proxied request completes successfully (`open-sse/services/combo/executeTargetAttempt.ts`)                   |
+| `request.failed`       | A proxied request fails after all retries/fallback (`open-sse/services/combo/comboAttemptLoop.ts`)             |
+| `quota.exceeded`       | An API key crosses a budget/quota threshold (`src/lib/quota/enforce.ts`)                                       |
+| `proxy.set_aside`      | A provider connection is set aside by the pool/failover logic (`src/lib/proxyEvents/proxyTransitionBridge.ts`) |
+| `proxy.pool.exhausted` | A proxy pool reports exhaustion (`src/lib/proxyEvents/proxyTransitionBridge.ts`)                               |
+| `test.ping`            | Synthetic event used by the test endpoint                                                                      |
 
-Subscriptions accept the literal `"*"` to receive every event. Unknown event
-names in `events` are ignored at dispatch time.
-
-> Note: the dispatcher API is wired, but production call sites for some of the
-> non-`test.ping` events are still landing. Check `grep dispatchEvent` to see
-> which paths currently invoke the dispatcher in your release.
+Subscriptions accept the literal `"*"` to receive every event (`WEBHOOK_EVENT_VALUES_WITH_WILDCARD`
+in `src/app/api/webhooks/route.ts`). Unknown event names are rejected by the Zod
+`z.enum` on create/update, and ignored at dispatch time.
 
 ## Architecture
 

@@ -21,8 +21,11 @@ request. Blocking is an explicit decision (`block: true`), never an accident.
 
 ## Built-in Guardrails
 
-The registry auto-loads six guardrails in priority order on import
-(see `registry.ts` → `registerDefaultGuardrails()`):
+The registry auto-loads six guardrails in ascending priority order on import
+(see `registry.ts` → `registerDefaultGuardrails()`; registration order is
+vision → audio → video → pii-masker → credential-masker → prompt-injection,
+then the registry sorts by `priority` at line 117 — the numbers below are
+authoritative, not the table order):
 
 | Priority | Name                | Stage(s)       | File                  |
 | -------- | ------------------- | -------------- | --------------------- |
@@ -130,11 +133,13 @@ the "unset" default.
 #### Describe cache (`modalityBridge/bridgeCache.ts`)
 
 In-memory LRU + TTL cache for describe outputs, shared process-wide.
-Key = `sha256(imageRef + composedPrompt + configuredBridgeModel)` with
-length-prefix framing (no field-boundary collisions). The model component is
-the **configured** bridge model, not the model that actually answered —
-`callVisionModel` may fall back internally, and keying per attempt would
-fragment the cache. Failed describes are never cached. Settings:
+Key = SHA-256 of a deterministic JSON payload containing `contentRef`, prompt, model, and
+optional output-changing policy dimensions (analysis mode, media kind, frame/video count,
+contact-sheet flag, transcript/audio transcript, focus window/hint fingerprint, policy/extractor
+versions; `bridgeCacheKey`, `src/lib/guardrails/modalityBridge/bridgeCache.ts:32-63`).
+The model component is the **configured** bridge model, not the model that actually answered —
+`callVisionModel` may fall back internally, and keying per attempt would fragment the cache.
+Failed describes are never cached. Settings:
 
 | Key                             | Default | Range   |
 | ------------------------------- | ------- | ------- |

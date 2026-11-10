@@ -122,7 +122,7 @@ RTK mode focuses on command and tool output:
 - detects output classes such as `git status`, `git branch`, `git diff`, Vitest/Jest/Pytest,
   Cargo/Go tests, TypeScript/Vite/Webpack builds, ESLint, npm audit/installs, Docker logs,
   shell `find`/`grep`, stack traces, and generic logs
-- applies 49 JSON filters from `open-sse/services/compression/engines/rtk/filters/`
+- applies 55 JSON filters from `open-sse/services/compression/engines/rtk/filters/`
 - supports the RTK-style declarative pipeline: ANSI stripping, replace, match-output short-circuit,
   strip/keep lines, per-line truncation, head/tail/max-line truncation, and on-empty fallback
 - supports trust-gated project filters in `.rtk/filters.json` and global filters in

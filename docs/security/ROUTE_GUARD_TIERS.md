@@ -14,7 +14,14 @@ and evaluated before any other auth branch runs.
 
 ### Tier 1 — LOCAL_ONLY
 
-**Enforced by:** `isLocalOnlyPath(path)` → loopback host check
+**Enforced by:** `isLocalOnlyPath(path, method)` → loopback **or private-LAN** peer check.
+The management policy blocks LOCAL_ONLY paths unless the peer is loopback
+(`isLoopbackRequest`) or a private-LAN RFC 1918 / IPv6-ULA address
+(`isPrivateLanRequest`) — both resolved from the token-stamped peer IP, never
+the spoofable `Host`/`X-Forwarded-For` headers, and both `false` when a
+`via-proxy` hop is detected (`src/server/authz/policies/management.ts:99-103`,
+`src/server/authz/peerContext.ts:21-66`; patterns live in
+`src/server/authz/routeGuard.ts:241-259`).
 **Bypass:** None by default. Narrow carve-out for paths in
 `LOCAL_ONLY_MANAGE_SCOPE_BYPASS_PREFIXES` when the request carries a valid
 API key with the `manage` scope (see [Manage-scope carve-out](#manage-scope-carve-out)).
@@ -30,7 +37,7 @@ a proxy, `git`, `tar`, …). If that endpoint is reachable from off-host — bec
 the operator put OmniRoute behind an nginx/Cloudflare/Tailscale tunnel and a JWT
 leaked, or auth was misconfigured — the attacker turns "call an API" into "run a
 command on the host" (remote code execution). OmniRoute closes this by enforcing a
-**loopback host check unconditionally, before any auth check**, on every
+**loopback/private-peer check unconditionally, before any auth check**, on every
 spawn-capable route: a leaked token over a tunnel still can't reach the spawn.
 
 **The full LOCAL_ONLY set.** The authoritative source is
@@ -39,44 +46,46 @@ spawn-capable route: a leaked token over a tunnel still can't reach the spawn.
 `check-route-guard-membership` gate enumerates every `route.ts` under the
 spawn-capable prefixes and fails CI if any is not classified local-only.
 
-| Prefix / pattern                                                                                         | Why it's local-only                                                                      |
-| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `/api/mcp/`                                                                                              | MCP server — spawns stdio bridges + SSE handlers                                         |
-| `/api/cli-tools/runtime/`                                                                                | CLI tool runtime — executes arbitrary plugin code                                        |
-| `/api/cli-tools/{omp,letta,grok-build,forge,jcode,qwen}-settings`                                        | Per-tool settings writers that can touch tool binaries/config on the host                |
-| `/api/cli-tools/{claude,cline,codewhale,codex,crush,deepseek-tui,droid,kilo,openclaw,pi,smelt}-settings` | Same `getCliRuntimeStatus()` spawn as the six siblings above (GHSA-35fw-cv32-2373)       |
-| `/api/cli-tools/{all-statuses,status,detect}`                                                            | CLI inventory probes — spawn `command -v` / `--version` per tool (GHSA-35fw-cv32-2373)   |
-| `/api/cli-tools/antigravity-mitm`                                                                        | Antigravity MITM proxy control (spawns/points system proxy)                              |
-| `/api/modality-bridge/video/`                                                                            | Strict trusted-loopback Video Bridge runtime probe and internal extraction bridge        |
-| `/api/services/`                                                                                         | Embedded services (9Router / CLIProxy / Bifrost / Mux / Dario) — `npm install` + spawn   |
-| `/dashboard/providers/services/`                                                                         | Reverse proxy to embedded-service UIs                                                    |
-| `/api/tunnels/cloudflared`                                                                               | Installs/spawns the cloudflared binary                                                   |
-| `/api/tunnels/tailscale/{install,enable,disable,login,start-daemon}`                                     | Installs/controls tailscaled on the host                                                 |
-| `/api/copilot/`                                                                                          | Unauthenticated LLM driver — CLI-only by default                                         |
-| `/api/tools/agent-bridge/`                                                                               | AgentBridge — spawns MITM server + DNS edits                                             |
-| `/api/tools/traffic-inspector/`                                                                          | Traffic Inspector — http-proxy listener + system proxy                                   |
-| `/api/settings/mitm`                                                                                     | Enables MITM interception (system-level proxy state)                                     |
-| `/api/issue-agent/`                                                                                      | Issue agent — spawns local tooling against the repo                                      |
-| `/api/plugins/`, `/api/plugins`                                                                          | Plugins — load/execute via `worker_threads` + `child_process`                            |
-| `/api/middleware/`                                                                                       | User middleware — loads/executes operator code in-process                                |
-| `/api/system/version`                                                                                    | Auto-update (POST only; GET/HEAD/OPTIONS exempt) — spawns `git checkout` + `npm install` |
-| `/api/db-backups/exportAll`                                                                              | Spawns `tar` for the export archive                                                      |
-| `/api/local/`                                                                                            | 1-click local launchers (Redis today) — spawns podman/docker                             |
-| `/api/headroom/start`, `/api/headroom/stop`                                                              | Headroom proxy lifecycle — spawns python CLI / signals PID                               |
-| `/api/jobs`, `/api/jobs/`                                                                                | Job runner control — executes scheduled host-side work                                   |
-| `/api/oauth/cursor/auto-import`                                                                          | `execFile("which", ["cursor"])` before importing creds                                   |
-| `/api/oauth/kiro/auto-import`                                                                            | Reads Kiro CLI credential files from the host                                            |
-| `/api/skills/collect/`                                                                                   | Skill collection — detects/installs local tooling                                        |
-| `/api/skills/install`, `/api/skills/executions`                                                          | Skill handler registration + execution — reach the sandbox container spawn (GHSA-jx89)   |
-| `/api/discovery/`                                                                                        | Local network/provider discovery probes                                                  |
-| `/api/vnc-session` (`VNC_ROUTE_PREFIX`)                                                                  | Spawns a headful browser + VNC session for interactive logins                            |
-| `/api/acp/agents`                                                                                        | ACP — discovers and spawns local CLI agent binaries                                      |
-| `/api/resilience/connections`                                                                            | Per-account resilience JSON (cooldown, breaker, lockout). The dashboard HTML is not local-only. |
-| `/api/providers/cursor/agent-availability`                                                               | Dashboard install-nudge check — spawns `cursor-agent status --format json`               |
-| `/api/providers/{id}/login` (regex)                                                                      | Launches a headful Playwright Chromium for web-cookie login                              |
-| `/api/providers/volcengine-plan/connect` (regex)                                                         | Manual headful flow + session-based phone/SMS auto-login (spawns Playwright)             |
-| `/api/providers/{id}/refresh-cursor` (regex)                                                             | Manual Cursor session renewal — nudges `cursor-agent`                                    |
-| `/api/providers/{id}/chatgpt-web-codex-doctor` (regex)                                                   | Diagnoses the local Codex CLI install (spawns the binary)                                |
+| Prefix / pattern                                                                                         | Why it's local-only                                                                                |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/api/mcp/`                                                                                              | MCP server — spawns stdio bridges + SSE handlers                                                   |
+| `/api/cli-tools/runtime/`                                                                                | CLI tool runtime — executes arbitrary plugin code                                                  |
+| `/api/cli-tools/{omp,letta,grok-build,forge,jcode,qwen}-settings`                                        | Per-tool settings writers that can touch tool binaries/config on the host                          |
+| `/api/cli-tools/{claude,cline,codewhale,codex,crush,deepseek-tui,droid,kilo,openclaw,pi,smelt}-settings` | Same `getCliRuntimeStatus()` spawn as the six siblings above (GHSA-35fw-cv32-2373)                 |
+| `/api/cli-tools/{all-statuses,status,detect}`                                                            | CLI inventory probes — spawn `command -v` / `--version` per tool (GHSA-35fw-cv32-2373)             |
+| `/api/cli-tools/antigravity-mitm`                                                                        | Antigravity MITM proxy control (spawns/points system proxy)                                        |
+| `/api/modality-bridge/video/`                                                                            | Strict trusted-loopback Video Bridge runtime probe and internal extraction bridge                  |
+| `/api/services/`                                                                                         | Embedded services (9Router / CLIProxy / Bifrost / Mux / Dario) — `npm install` + spawn             |
+| `/dashboard/providers/services/`                                                                         | Reverse proxy to embedded-service UIs                                                              |
+| `/api/tunnels/cloudflared`                                                                               | Installs/spawns the cloudflared binary                                                             |
+| `/api/tunnels/tailscale/{install,enable,disable,login,start-daemon}`                                     | Installs/controls tailscaled on the host                                                           |
+| `/api/copilot/`                                                                                          | Unauthenticated LLM driver — CLI-only by default                                                   |
+| `/api/tools/agent-bridge/`                                                                               | AgentBridge — spawns MITM server + DNS edits                                                       |
+| `/api/tools/traffic-inspector/`                                                                          | Traffic Inspector — http-proxy listener + system proxy                                             |
+| `/api/settings/mitm`                                                                                     | Enables MITM interception (system-level proxy state)                                               |
+| `/api/issue-agent/`                                                                                      | Issue agent — spawns local tooling against the repo                                                |
+| `/api/plugins/`, `/api/plugins`                                                                          | Plugins — load/execute via `worker_threads` + `child_process`                                      |
+| `/api/middleware/`                                                                                       | User middleware — loads/executes operator code in-process                                          |
+| `/api/system/version`                                                                                    | Auto-update (POST only; GET/HEAD/OPTIONS exempt) — spawns `git checkout` + `npm install`           |
+| `/api/db/health`                                                                                         | Forks native DB diagnostics into a child process (#13717)                                          |
+| `/api/version-manager/`                                                                                  | Downloads, unpacks and runs the CLIProxyAPI binary (read-only `status`/`check-update` GETs exempt) |
+| `/api/db-backups/exportAll`                                                                              | Spawns `tar` for the export archive                                                                |
+| `/api/local/`                                                                                            | 1-click local launchers (Redis today) — spawns podman/docker                                       |
+| `/api/headroom/start`, `/api/headroom/stop`                                                              | Headroom proxy lifecycle — spawns python CLI / signals PID                                         |
+| `/api/jobs`, `/api/jobs/`                                                                                | Job runner control — executes scheduled host-side work                                             |
+| `/api/oauth/cursor/auto-import`                                                                          | `execFile("which", ["cursor"])` before importing creds                                             |
+| `/api/oauth/kiro/auto-import`                                                                            | Reads Kiro CLI credential files from the host                                                      |
+| `/api/skills/collect/`                                                                                   | Skill collection — detects/installs local tooling                                                  |
+| `/api/skills/install`, `/api/skills/executions`                                                          | Skill handler registration + execution — reach the sandbox container spawn (GHSA-jx89)             |
+| `/api/discovery/`                                                                                        | Local network/provider discovery probes                                                            |
+| `/api/vnc-session` (`VNC_ROUTE_PREFIX`)                                                                  | Spawns a headful browser + VNC session for interactive logins                                      |
+| `/api/acp/agents`                                                                                        | ACP — discovers and spawns local CLI agent binaries                                                |
+| `/api/resilience/connections`                                                                            | Per-account resilience JSON (cooldown, breaker, lockout). The dashboard HTML is not local-only.    |
+| `/api/providers/cursor/agent-availability`                                                               | Dashboard install-nudge check — spawns `cursor-agent status --format json`                         |
+| `/api/providers/{id}/login` (regex)                                                                      | Launches a headful Playwright Chromium for web-cookie login                                        |
+| `/api/providers/volcengine-plan/connect` (regex)                                                         | Manual headful flow + session-based phone/SMS auto-login (spawns Playwright)                       |
+| `/api/providers/{id}/refresh-cursor` (regex)                                                             | Manual Cursor session renewal — nudges `cursor-agent`                                              |
+| `/api/providers/{id}/chatgpt-web-codex-doctor` (regex)                                                   | Diagnoses the local Codex CLI install (spawns the binary)                                          |
 
 **Response on violation:** `403 LOCAL_ONLY`
 
@@ -106,35 +115,39 @@ ever be added), and it is deliberately excluded from
 carve-out exactly as before; `mcp:connect` is a lower-privilege alternative
 for remote MCP-only callers who should not need broad management access.
 
-| Request                                             | Path                       | Result              |
-| --------------------------------------------------- | -------------------------- | ------------------- |
-| Non-loopback, no Bearer                             | `/api/mcp/*`               | 403 LOCAL_ONLY      |
-| Non-loopback, Bearer with `manage` scope            | `/api/mcp/*`               | Allow               |
-| Non-loopback, Bearer with `mcp:connect` scope       | `/api/mcp/*`               | Allow               |
-| Non-loopback, Bearer without `manage`/`mcp:connect` | `/api/mcp/*`               | 403 LOCAL_ONLY      |
-| Non-loopback, Bearer with `mcp:connect` scope       | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY      |
-| Non-loopback, Bearer with `manage` scope            | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY      |
-| Loopback, any/no Bearer                             | any LOCAL_ONLY             | Allow (gate passes) |
+| Request                                             | Path                       | Result                                                  |
+| --------------------------------------------------- | -------------------------- | ------------------------------------------------------- |
+| Non-loopback, no Bearer                             | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
+| Non-loopback, Bearer with `manage` scope            | `/api/mcp/*`               | Allow                                                   |
+| Non-loopback, Bearer with `mcp:connect` scope       | `/api/mcp/*`               | Allow                                                   |
+| Non-loopback, Bearer without `manage`/`mcp:connect` | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
+| Non-loopback, Bearer with `mcp:connect` scope       | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY                                          |
+| Non-loopback, Bearer with `manage` scope            | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY                                          |
+| Non-loopback, authenticated dashboard session       | `/api/mcp/*`               | Allow (dashboard-session bypass, management.ts:149-160) |
+| Non-loopback, no Bearer / no session                | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
+| Loopback, any/no Bearer                             | any LOCAL_ONLY             | Allow (gate passes)                                     |
 
 #### Operator guidance & auditing
 
 If you run OmniRoute behind a reverse proxy or tunnel (nginx, Caddy, Cloudflare
 Tunnel, Tailscale, Ngrok), the loopback check still protects the spawn-capable
-routes above — a request whose client address is non-loopback is rejected with
-`403 LOCAL_ONLY` **before auth runs**, so a leaked JWT can't reach a spawn. Two
+routes above — a request whose client address is non-loopback (and not
+private-LAN) is rejected with `403 LOCAL_ONLY` **before auth runs**, so a leaked
+JWT can't reach a spawn. Two
 operator responsibilities remain:
 
 - **Do not "fix" a 403 by forging the client IP as loopback.** Setting
   `X-Forwarded-For: 127.0.0.1`, or a proxy that rewrites the source address to
   loopback, re-opens exactly the RCE class this tier closes. Expose the
   dashboard/API through the proxy — never the spawn-capable routes.
-- **Keep the manage-scope bypass minimal.** Only `/api/mcp/` is bypassable, and
-  only with a `manage`-scoped API key. The `SPAWN_CAPABLE_PREFIXES` can never be
-  added to the bypass list — the zod schema rejects them and
-  `isLocalOnlyBypassableByManageScope` denies them at runtime (defence-in-depth),
-  which is what the dashboard means by "cannot be made bypassable". Dynamic-segment
-  and static-path spawn-capable routes under `/api/providers/` (e.g. `/login`,
-  `/refresh-cursor`) are covered by the regex-based `SPAWN_CAPABLE_PATTERNS` /
+- **Keep the manage-scope bypass minimal.** The compile-time default is only
+  `/api/mcp/` (`src/server/authz/routeGuard.ts:143-152`), though the live
+  `getAuthzBypassSnapshot()` may be hot-reloaded from settings. The Zod schema
+  rejects spawn-capable prefixes and `isLocalOnlyBypassableByManageScope`
+  denies them at runtime (defence-in-depth), which is what the dashboard means
+  by “cannot be made bypassable”. Dynamic-segment and static-path spawn-capable
+  routes under `/api/providers/` (e.g. `/login`, `/refresh-cursor`) are covered
+  by the regex-based `SPAWN_CAPABLE_PATTERNS` /
   `SPAWN_CAPABLE_PATTERN_ANCESTORS` companion in
   `src/shared/constants/spawnCapablePrefixes.ts`, not by the flat
   `SPAWN_CAPABLE_PREFIXES` array — the flat array would have to cover the
@@ -161,15 +174,19 @@ These routes are destructive or irreversible. Allowing them in a "no-password"
 install would mean anyone on the same LAN could wipe the database or kill the
 server process.
 
-| Path                                      | Reason                                         |
-| ----------------------------------------- | ---------------------------------------------- |
-| `/api/shutdown`                           | Terminates the server process                  |
-| `/api/settings/database`                  | Database export, import, and wipe              |
-| `/api/db-backups`                         | Full database backup archive access            |
-| `/api/settings/export-json`               | Exports the full settings blob (incl. secrets) |
-| `/api/settings/import-json`               | Replaces the full settings blob                |
-| `/api/providers/health-autopilot/actions` | Executes autopilot remediation actions         |
-| `/api/settings/obsidian`                  | Mints reusable WebDAV creds for any vault root |
+| Path                                                      | Reason                                                             |
+| --------------------------------------------------------- | ------------------------------------------------------------------ |
+| `/api/shutdown`                                           | Terminates the server process                                      |
+| `/api/settings/database`                                  | Database export, import, and wipe                                  |
+| `/api/db-backups`                                         | Full database backup archive access                                |
+| `/api/settings/export-json`                               | Exports the full settings blob (incl. secrets)                     |
+| `/api/settings/import-json`                               | Replaces the full settings blob                                    |
+| `/api/logs/export`                                        | Bulk log export (call_logs prompts/responses + IPs)                |
+| `/api/cli-tools/codex-profiles`                           | Writes attacker-supplied auth.json into the host Codex CLI config  |
+| `/api/providers/agy-auth/apply-local`                     | Writes the Antigravity OAuth token into ~/.gemini/antigravity-cli/ |
+| `/api/providers/{claude,codex}/auth/{export,apply-local}` | Raw OAuth token export / CLI config write (regex pattern)          |
+| `/api/providers/health-autopilot/actions`                 | Executes autopilot remediation actions                             |
+| `/api/settings/obsidian`                                  | Mints reusable WebDAV creds for any vault root                     |
 
 **Response on violation:** `401 Authentication required`
 
@@ -202,24 +219,34 @@ configured. CLI tokens can authenticate these routes (loopback + valid HMAC).
 
 ```
 managementPolicy.evaluate(ctx)
-  1. isLocalOnlyPath(path)?
-     → loopback                                  → fall through
-     → non-loopback, manage-scope Bearer
-        AND isLocalOnlyBypassableByManageScope   → allow (management_key)
-     → otherwise                                  → reject 403 LOCAL_ONLY
+  1. isLocalOnlyPath(path, method)?
+     → loopback OR private-LAN peer                  → fall through
+     → non-loopback, manage-scope Bearer (or dashboard
+       session on /api/mcp/*) AND isLocalOnlyBypassableByManageScope
+                                                     → allow (management_key)
+     → otherwise                                     → reject 403 LOCAL_ONLY
   2. isInternalModelSyncRequest(ctx)?
      → allow (system)
   3. hasValidCliToken(headers)?
      → allow (cli) [loopback + timingSafeEqual HMAC check]
-  4. isAlwaysProtectedPath(path) or requireLogin=true?
-     → isDashboardSessionAuthenticated?
-        → allow (dashboard_session)
-     → manage-scope Bearer on a non-bypassable path?
-        → allow (management_key)
-     → reject 401/403
-  5. requireLogin=false?
+  4. /api/mcp/* + Bearer with mcp:connect|manage|admin scope?
+     → allow (mcp carve-out, any locality — #9159)
+  5. !isAlwaysProtectedPath(path) && !isAuthRequired(request)?
      → allow (anonymous)
+  6. isDashboardSessionAuthenticated?
+     → allow (dashboard_session)
+  7. manage-scope Bearer (or scoped CLI access token)?
+     → allow (management_key / cli)
+  8. otherwise                                       → reject 401/403
 ```
+
+`isLocalOnlyPath` is method-aware: GET/HEAD/OPTIONS on the exact paths in
+`LOCAL_ONLY_API_GET_EXEMPTIONS` (routeGuard.ts:296-309 — `/api/system/version`,
+`/api/version-manager/status`, `/api/version-manager/check-update`,
+`/api/tunnels/cloudflared`, `/api/mcp/audit`, `/api/mcp/audit/stats`) are NOT
+classified local-only for those safe methods. The carve-out's authenticated
+branch also accepts an authenticated dashboard session on `/api/mcp/*`
+(management.ts:145-160), not only the manage-scope Bearer.
 
 Step 1's manage-scope branch is the only authenticated path that can satisfy a
 LOCAL_ONLY route; the auth-backend failure mode returns 503 (not 403) so an

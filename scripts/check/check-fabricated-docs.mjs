@@ -336,6 +336,16 @@ const ENV_VAR_DENYLIST = new Set([
   "LOCAL_ONLY", // routeGuard classification label (AGENTBRIDGE.md)
   "SPAWN_CAPABLE", // routeGuard classification label (AGENTBRIDGE.md)
   "ZEROGRAVITY_SENSITIVE_WORDS", // cross-project constant named in a comparison (STEALTH_GUIDE.md)
+  // ── Fleet-telemetry env vars read via a constant-map indirection ─────────
+  // fleetMetricsConfig.ts:42 declares FLEET_METRICS_ENV = { url:
+  // "OMNIROUTE_FLEET_METRICS_URL", ... } and reads them as
+  // `env[FLEET_METRICS_ENV.url]` (lines 146-160) — real env reads the gate's
+  // process.env / env.X regexes cannot see through the map lookup. Documented
+  // in docs/specs/atomic-topology-telemetry-matrix.md.
+  "OMNIROUTE_FLEET_METRICS_URL",
+  "OMNIROUTE_FLEET_METRICS_DATASOURCE_UID",
+  "OMNIROUTE_FLEET_METRICS_LABEL_HOST",
+  "OMNIROUTE_FLEET_METRICS_LABEL_GPU_DEVICE",
 ]);
 
 /** Endpoints that don't follow the standard route.ts pattern. */

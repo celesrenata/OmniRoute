@@ -228,7 +228,7 @@ export async function handleComboChat(body, comboId): Promise<ChatResult> {
 }
 ```
 
-Supports **19 routing strategies** (see `src/shared/constants/routingStrategies.ts`):
+Supports **20 routing strategies** (see `src/shared/constants/routingStrategies.ts`):
 
 | Strategy            | Behavior                                                                  |
 | ------------------- | ------------------------------------------------------------------------- |
@@ -244,15 +244,18 @@ Supports **19 routing strategies** (see `src/shared/constants/routingStrategies.
 | `reset-aware`       | Aware of provider reset windows                                           |
 | `reset-window`      | Reset window-based routing                                                |
 | `headroom`          | Most remaining quota headroom first                                       |
+| `quota-weighted`    | Skip exhausted accounts; weight the rest by leftover ÷ in-flight load     |
 | `strict-random`     | Truly uniform (no quality weighting)                                      |
 | `auto`              | Use 16-factor scoring (`autoCombo/`)                                      |
 | `lkgp`              | Last known good provider first                                            |
 | `context-optimized` | Best for long-context requests                                            |
+| `cache-optimized`   | Reorder by prompt-cache affinity — cached-prefix connection first         |
+| `pipeline`          | Each output feeds the next target in order                                |
 | `fusion`            | Fan out to a panel in parallel, then synthesize via a judge (`fusion.ts`) |
 
 ### base.ts (1170 LOC)
 
-The **abstract executor** that all 107 executors extend. It contains:
+The **abstract executor** that the 68 direct `BaseExecutor` subclasses extend (135 executor modules total). It contains:
 
 - `buildUrl()` — default URL construction (subclasses override for custom)
 - `buildHeaders()` — default headers (auth, content-type)
@@ -408,7 +411,7 @@ Common translations:
 
 - **123 tools** (provider management, combos, memory, cache, compression, proxy, skills, gamification, plugins, Notion, Obsidian, local corpus)
 - **3 transports**: stdio, SSE, Streamable HTTP
-- **33 scopes** for fine-grained authorization
+- **35 scopes** for fine-grained authorization
 
 ### Tool Registration
 

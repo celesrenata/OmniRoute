@@ -420,11 +420,17 @@ PRAGMA journal_size_limit = 67108864;  -- 64MB WAL cap
 
 Key indexes for performance (auto-created by migrations):
 
-- `idx_models_provider` — model lookups by provider
-- `idx_combo_targets_combo_id` — combo target expansion
-- `idx_usage_history_api_key_timestamp` — usage analytics
-- `idx_quota_snapshots_api_key_window` — quota tracking
-- `idx_call_logs_timestamp` — call log queries
+- `idx_uh_timestamp`, `idx_uh_provider`, `idx_uh_model` — usage-history lookups
+  (001_initial_schema.sql)
+- `idx_usage_history_api_key_id_timestamp`, `idx_usage_history_api_key_name_timestamp` —
+  per-API-key usage analytics (051_hot_path_db_indexes.sql)
+- `idx_cl_timestamp`, `idx_cl_status`, `idx_cl_combo_target` — call-log queries
+  (001_initial_schema.sql, 025_call_logs_summary_storage.sql)
+- `idx_quota_snapshots_provider_time`, `idx_quota_snapshots_connection_time` —
+  quota tracking (013_quota_snapshots.sql)
+
+Model lookups need no table index: there is no `models` table — models live in the
+`key_value` store (namespace-scoped, primary key `(namespace, key)`).
 
 To add a new index, create a migration:
 

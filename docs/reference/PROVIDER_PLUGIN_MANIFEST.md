@@ -65,15 +65,15 @@ The manifest intentionally excludes:
 should treat it as the machine-readable answer to "what can this provider do", instead of
 re-reading the TypeScript sources.
 
-| Tag                  | Meaning                                                           |
-| -------------------- | ----------------------------------------------------------------- |
-| `apikey`             | Accepts an API key (`authType` is `apikey` or `optional`).        |
-| `oauth`              | Uses an OAuth or session flow.                                    |
-| `responses`          | Exposes an OpenAI Responses-API base URL.                         |
-| `passthrough-models` | Serves models straight from upstream instead of a static catalog. |
-| `custom-executor`    | Runs a non-default executor, so it stays on the TypeScript path.  |
-| `sidecar-candidate`  | Mirrors `sidecar.eligible` — safe to consider for sidecar import. |
-| `usage-fetch`        | Has a wired usage or quota fetcher (`getUsageForProvider`).       |
+| Tag                  | Meaning                                                             |
+| -------------------- | ------------------------------------------------------------------- |
+| `apikey`             | Accepts an API key (`authType` is `apikey` or `optional`).          |
+| `oauth`              | Uses an OAuth or session flow.                                      |
+| `responses`          | Exposes an OpenAI Responses-API base URL.                           |
+| `passthrough-models` | Serves models straight from upstream instead of a static catalog.   |
+| `custom-executor`    | Runs a non-default executor, so it stays on the TypeScript path.    |
+| `sidecar-candidate`  | Mirrors `sidecar.eligible` — safe to consider for sidecar import.   |
+| `usage-fetch`        | Has a wired usage or quota fetcher (`getUsageForProvider`).         |
 | `usage-supported`    | The usage API accepts this provider (`isSupportedUsageConnection`). |
 
 `usage-fetch` is discovery only. It reports that OmniRoute knows how to read usage for the
@@ -94,8 +94,10 @@ and `supportsProviderQuota()` (`src/shared/utils/providerQuotaVisibility.ts`), b
 `usage-fetch`, it is emitted on the provider id alone — the runtime guard does
 `USAGE_SUPPORTED_PROVIDERS.includes(providerId)` with no alias resolution, so the manifest
 keeps the same rule. The two tags have different perimeters: 3 providers carry only
-`usage-fetch` (`opencode`, `opencode-zen`, `xai`) and 1 carries only
-`usage-supported` (`xiaomi-mimo-token-plan`), so one does not imply the other.
+`usage-fetch` (`opencode`, `opencode-zen`, `xai`) — they appear in
+`USAGE_FETCHER_PROVIDERS` but not in `USAGE_SUPPORTED_PROVIDERS`. Every
+`USAGE_SUPPORTED_PROVIDERS` entry is also in `USAGE_FETCHER_PROVIDERS`, so no
+provider carries only `usage-supported`.
 
 ## Sidecar Use
 

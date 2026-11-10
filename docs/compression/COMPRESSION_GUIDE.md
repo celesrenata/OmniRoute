@@ -95,7 +95,7 @@ RTK mode is optimized for verbose tool outputs that appear in coding-agent sessi
 - Applies JSON filter packs from `open-sse/services/compression/engines/rtk/filters/`
 - Imports RTK TOML schema v1 filters from project or global `filters.toml` files, with inline-test
   validation and trust-gating for project files
-- Ships 49 built-in filters with inline verify samples
+- Ships 55 built-in filters with inline verify samples
 - Removes ANSI control sequences, progress bars, repeated lines, and non-actionable noise
 - Preserves failures, errors, warnings, changed files, summaries, and the tail of long output
 - Supports trust-gated project filters, global filters, and optional redacted raw-output recovery
@@ -112,7 +112,7 @@ RTK -> Caveman
 
 That order keeps terminal/tool output compact first, then applies Caveman semantic condensation to
 the remaining natural-language prompt. Stacked pipelines can be configured globally or through
-compression combos assigned to routing combos.
+compression combos assigned to routing combos. The global stacked default is `RTK -> Caveman`; the seeded default compression combo is the lossless `session-dedup -> lite` pipeline.
 
 **Best for:** Mixed context with large tool logs plus human instructions or assistant summaries.
 
@@ -128,10 +128,16 @@ OmniRoute's own engine composition.
 | Caveman | `~75%` fewer output tokens, `65%` benchmark average output savings, `22-87%` range, and `~46%` input compression tool |
 | RTK     | `60-90%` command-output savings; sample session `~118,000 -> ~23,900` tokens, or `79.7%` saved (`~80%`)               |
 
-For overlapping tool/context payloads, the default OmniRoute combo stacks the engines:
+For overlapping tool/context payloads, the global stacked configuration uses:
 
 ```txt
 RTK -> Caveman
+```
+
+The seeded default compression combo is a separate lossless pipeline:
+
+```txt
+session-dedup -> lite
 ```
 
 The combined savings are multiplicative, not additive:
@@ -568,18 +574,7 @@ Use stacked mode for:
 - Cost-sensitive batch processing
 - When you need maximum token savings
 
-Configure via combo:
-
-```json
-{
-  "strategy": "auto",
-  "config": {
-    "auto": {
-      "modePack": "stacked"
-    }
-  }
-}
-```
+Configure the global stacked pipeline or assign a named compression combo to a routing combo. The seeded default compression combo uses `session-dedup -> lite`; use an explicit stacked configuration such as `RTK -> Caveman` for the eligible savings range described above.
 
 ---
 
@@ -592,26 +587,18 @@ for different use cases:
 {
   "id": "coding-combo",
   "strategy": "priority",
-  "config": {
-    "auto": {
-      "weights": { "taskFit": 0.5 },
-      "modePack": "quality-first"
-    }
-  },
-  "compressionOverride": {
-    "mode": "aggressive",
-    "stackedPipelines": ["rtk", "caveman"],
-    "preserveToolDefinitions": true
-  }
+  "compressionOverride": "aggressive"
 }
 ```
+
+For a named pipeline, assign a compression combo to the routing combo in Dashboard → Context & Cache → Compression Combos.
 
 This is useful for:
 
 - **Coding combos**: Use `aggressive` mode for long sessions
 - **Quick Q&A combos**: Use `lite` mode for fast responses
 - **Tool-heavy combos**: Use `stacked` mode for max savings
-- **Production combos**: Use `cache-aware` mode for caching providers
+- **Production combos**: Use the cache-aware adjustment when requests carry cache markers for caching providers
 
 ---
 

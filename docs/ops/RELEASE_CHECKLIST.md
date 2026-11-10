@@ -119,7 +119,7 @@ matrix automatically, without any label.
 - [ ] All open Linear/issue items for this version are closed or pushed to next milestone
 - [ ] CI green on `release/vX.Y.0` branch
 - [ ] No `TODO(release)` markers in code: `grep -r "TODO(release)" src/ open-sse/`
-- [ ] Docker base image up to date (currently `node:24.15.0-trixie-slim`)
+- [ ] Docker base image up to date (currently `node:26-trixie-slim` — Dockerfile:2)
 
 ### Version & Changelog
 
@@ -159,8 +159,10 @@ matrix automatically, without any label.
 
 Husky hooks live in `.husky/` and run automatically on git operations.
 
-- **pre-commit:** `npx lint-staged + node scripts/check/check-docs-sync.mjs + npm run check:any-budget:t11`
-- **pre-push:** fast deterministic gates — `npm run check:any-budget:t11 && npm run check:tracked-artifacts` (activated 2026-06-13). Intentionally excludes `test:unit` (slow; covered by the CI `test-unit` job).
+- **pre-commit:** `check-git-identity.sh + npx --no-install lint-staged --no-stash + node scripts/check/check-docs-sync.mjs + npm run check:any-budget:t11 + node scripts/check/check-tracked-artifacts.mjs`
+- **pre-push:** intentionally light — npm/PATH sanity check only. `check:any-budget` and
+  `check:tracked-artifacts` already run on pre-commit; CI owns the rest. `test:unit` /
+  typecheck are intentionally excluded (slow; covered by the CI `test-unit` job).
   - Run `npm run test:unit` manually before pushing release branches.
 
 If a hook fails: fix the underlying issue, don't bypass with `--no-verify`.
@@ -178,7 +180,7 @@ Breaking changes: add `BREAKING CHANGE:` footer or `!` after the scope (e.g. `fe
 ### Documentation
 
 - [ ] `npm run check:docs-sync` passes (auto-run by pre-commit)
-- [ ] `npm run check:docs-all` passes (umbrella: docs-sync + docs-counts + env-doc-sync + deprecated-versions + doc-links)
+- [ ] `npm run check:docs-all` passes (umbrella: docs-sync + docs-frontmatter + docs-counts + env-doc-sync + deprecated-versions + doc-links + fabricated-docs)
 - [ ] `npm run check:env-doc-sync` exits 0 — code ↔ `.env.example` ↔ `docs/reference/ENVIRONMENT.md` env contract is intact
 - [ ] `npm run check:doc-links` exits 0 — no broken internal markdown references after restructuring
 - [ ] `docs/architecture/ARCHITECTURE.md` reviewed for storage/runtime drift
@@ -193,7 +195,7 @@ Breaking changes: add `BREAKING CHANGE:` footer or `!` after the scope (e.g. `fe
 
 - [ ] `npm run i18n:check` exits 0 — translation state (`.i18n-state.json`) in sync with source docs (no drifted sources in strict mode; warn-mode advisory is acceptable for last-minute doc touch-ups, but should be 0 before tagging)
 - [ ] `npm run i18n:check-ui-coverage` exits 0 — every UI locale at or above the 80% coverage floor
-- [ ] `npm run i18n:sync-ui:dry` reports 0 missing keys across all 42 locales
+- [ ] `npm run i18n:sync-ui:dry` reports 0 missing keys across all 67 locales
 - [ ] If source English docs changed, run `npm run i18n:run` (requires `OMNIROUTE_TRANSLATION_API_KEY` in `.env`) before tagging
 - [ ] Translation contributions can be deferred to next release if minor (track in CHANGELOG)
 
@@ -287,7 +289,7 @@ Deploy via the in-repo k8s skill — build on `celes@192.168.42.254`, push `regi
   - Open `/dashboard/health` → check version string matches release
   - Run a `/v1/chat/completions` request against a known provider
   - Verify `/api/monitoring/health` returns `CLOSED` circuit breakers
-  - Confirm MCP transports respond (`/mcp` HTTP, `/mcp-sse` SSE)
+  - Confirm MCP transports respond (`/api/mcp/stream` Streamable HTTP, `/api/mcp/sse` SSE — both loopback-gated; `curl -H "host: evil.com"` must 401)
 
 ### Post-release
 
@@ -372,12 +374,12 @@ Before shipping any v3.8.x release, verify these additional items:
       optionals, so without this the worker would load llmlingua-2 against the root's transformers
       and the SLM tier would silently fail-open.
 - [ ] `omniroute status` works with no `.env` (CLI token path, loopback only)
-- [ ] `curl http://localhost:20128/api/shutdown` returns 401 (always-protected route)
+- [ ] `curl -X POST http://localhost:20128/api/shutdown` without auth returns 401 (always-protected route)
 - [ ] `curl -H "host: evil.com" http://localhost:20128/api/mcp/sse` returns 401 (loopback guard)
 - [ ] SQLite runtime resolves to `bundled` on first run (bundled binary valid for platform)
 - [ ] SQLite runtime falls back to `runtime` when `node_modules/better-sqlite3` is deleted
 - [ ] Smart MCP filter compresses real `playwright-mcp browser_snapshot` output (≥50% reduction)
-- [ ] All 10 `skills/omniroute*/SKILL.md` files are publicly fetchable via raw GitHub URL
+- [ ] All 23 `skills/omni-*/SKILL.md` files are publicly fetchable via raw GitHub URL
 - [ ] Onboarding wizard shows "How It Works" tier tour step on fresh setup
 - [ ] Home dashboard tier coverage widget shows configured/active counts
 

@@ -505,7 +505,7 @@ Same lifecycle shape as the other services (`install`, `start`, `stop`, `restart
 control plane under `admin/`: `admin/accounts`, `admin/import-from-omniroute`,
 `admin/login-start`, `admin/login-complete` (all behind `DARIO_ADMIN_TOKEN`).
 
-### 4.6 open-wa endpoints (7 routes)
+### 4.6 open-wa endpoints (8 routes)
 
 open-wa (`@open-wa/wa-automate`) drives a headless Chromium instance (via
 Puppeteer) to automate WhatsApp Web. It uses the same endpoint shape as Mux (no

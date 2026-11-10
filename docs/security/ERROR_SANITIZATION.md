@@ -31,9 +31,10 @@ leakage:
 3. Credential assignments, common provider token formats, private-key PEM blocks, and base64 data
    URLs.
 
-The sanitizer caps input length and fails closed when a thrown value rejects string coercion.
-Recursive upstream JSON sanitization also drops unsafe credential/path keys, session aliases, and
-prototype-control keys before a response is serialized.
+The sanitizer caps input length at 4,096 characters (`MAX_ERROR_LEN`,
+`open-sse/utils/errorSanitization.ts:9`) and fails closed when a thrown value rejects
+string coercion. Recursive upstream JSON sanitization also drops unsafe credential/path keys,
+session aliases, and prototype-control keys before a response is serialized.
 
 ## The mandatory pattern
 
@@ -164,13 +165,19 @@ parsed body from the upstream provider). When provided, it is sanitized by
 `sanitizeUpstreamDetails` before inclusion in the response as `upstream_details`.
 
 An optional fourth argument `classification`
-(`{ type?: string; code?: string; reason?: string }`) accepts an explicit public classification.
+(`{ type?: string; code?: string; reason?: string; retryAfter?: string | number | Date | null }`)
+accepts an explicit public classification.
 Every field is projected onto the bounded public-identifier vocabulary. Unsafe, credential-shaped,
 control-character, or overlong values fall back to the status-derived type/code; an unsafe optional
 reason is omitted. Three-digit HTTP status identifiers (`100` through `599`) remain valid for
 provider contracts that expose the numeric upstream status as a machine-readable code. The same
 bounded range is accepted in the locally generated HTTP-status placeholder form; arbitrary provider
-numbers and names remain outside the vocabulary.
+numbers and names remain outside the vocabulary. `retryAfter` resolves via
+`resolveRetryAfterInstant()` (`open-sse/utils/retryAfterInstant.ts:14-36`) into the optional
+`retry_after` (integer seconds, ≥1, rounded up) + `reset_at` (ISO instant) pair — both fields are
+OMITTED entirely when the hint is absent, unparseable, or already in the past (never
+`retry_after: 0`), and numeric inputs < `1_000_000_000` are treated as durations, larger numbers
+as epoch-ms instants.
 
 Pass every explicit classification in that fourth argument. Never overwrite
 `body.error.code`, `body.error.type`, or `body.error.reason` after `buildErrorBody()` returns;
@@ -179,8 +186,10 @@ post-builder mutation bypasses the public projection.
 Sanitization rules applied to `upstreamDetails`:
 
 1. String leaves: run through `sanitizeErrorMessage` (strips stacks + absolute paths).
-2. Unsafe path, credential, session-alias, and prototype-control keys are removed.
-3. Depth cap: nesting beyond 4 levels is replaced with the string `"[truncated]"`.
+2. Unsafe path, credential, session-alias, and prototype-control keys are removed; keys longer
+   than 256 characters are also dropped (`MAX_UPSTREAM_KEY_LEN`, errorSanitization.ts:722-826).
+3. Depth cap: nesting beyond 4 levels is replaced with the string `"[truncated]"`
+   (`MAX_DEPTH = 4`, errorSanitization.ts:722,839).
 4. Arrays are capped at 32 elements.
 
 Only call sites with a parsed provider error body should pass `upstreamDetails`. Internal OmniRoute

@@ -78,12 +78,14 @@ dynamic import, so server and jsdom contexts load the plugin cheaply.
   `computeCameraFit` / `computeCameraFocus` / `isUsableCameraFit`); the scene
   consumes it in `CameraRig` (fit on mount, slide-on-focus — rotation stays
   with the orbit controls).
-- `quality.ts` — pure quality-fallback ladder (`high`/`medium`/`low`/`none` +
-  `QUALITY_BUDGETS`) resolved from a coarse, bounded probe
-  (`resolveSceneQuality`); the scene scales antialias/DPR/segment budgets from
-  it.
-- `scene/AtomicScene.tsx` + scene primitives (`scene/AtomNode.tsx`,
-  `scene/ElectronCloud.tsx`, `scene/EnergyLink.tsx`, `scene/Nucleus.tsx`,
+- `quality.ts` — pure render-profile constants (`RENDER_PROFILE` /
+  `resolveRenderDpr`) — the historical quality-fallback ladder
+  (`high`/`medium`/`low`/`none` budgets + `resolveSceneQuality`) was removed
+  with the legacy renderer (directive 17, ray-traced renderer
+  OR-ATOM-010/011/012); the scene now renders one full-fidelity profile.
+- `scene/AtomicScene.tsx` + scene primitives (`scene/RtTopologyScene.tsx`,
+  `scene/rt/` instanced-atom batch, `scene/nucleusMotion.ts`,
+  `scene/energyState.ts`, `scene/filament.ts`, `scene/cloudShells.ts`,
   `scene/SceneOrbitControls.tsx`, `scene/ContextGuard.tsx`,
   `scene/sceneContext.ts`) — the client-side R3F composition: lighting, hub
   nucleus, provider atoms, energy links, orbit/zoom/pan, document-hidden
@@ -226,17 +228,16 @@ fabrication:
   still renders the neutral `unknown` hue — a coloring default, never an
   observed lane fact.
 
-### 4.3 Instancing / LOD / benchmarking deferred — M6 release milestone
+### 4.3 Instancing / LOD / benchmarking — landed with the ray-traced renderer
 
-Part of the M6 hardening has landed: the quality-fallback ladder
-(`quality.ts` → `QUALITY_BUDGETS` scaling antialias/DPR/segment budgets), the
-document-hidden RAF pause (`AtomicScene.tsx`), and the per-frame pooled
-effects (event pool discharges read in `useFrame`). Atom meshes are still
-drawn individually, not via `InstancedMesh`: the spec's §12 instancing, LOD,
-and benchmarking items remain the M6 [RELEASE] milestone. Deferring keeps the
-scene simple and correct; the current atom counts (provider scale, typically
-<100) are well within direct-draw budget. A profile-guided instancing pass
-is an M6 task, not an M1/M3 correctness item.
+The M6 deferral has since been superseded: the ray-traced renderer
+(OR-ATOM-010/011/012, commit `bcd89ee2c`) replaced the legacy direct-draw
+scene. Atoms, strands, sparkles, wires, bolts and flares now render as ONE
+instanced draw (`scene/rt/atomBatch.ts` → `InstancedMesh`), and the old
+quality-fallback ladder was removed in favour of the single full-fidelity
+`RENDER_PROFILE` (`quality.ts`). The document-hidden RAF
+pause (`AtomicScene.tsx`) and the per-frame pooled effects (event pool
+discharges read in `useFrame`) remain as landed in M6.
 
 ### 4.4 Scene: orbit controls + event-pool motion landed (M4/M6)
 
@@ -339,8 +340,8 @@ src/plugins/atomic-topology/
   index.ts manifest.ts capabilities.ts quality.ts cameraFit.ts
   visualEncoding.ts layout.ts eventPool.ts
   AtomicTopologyRenderer.tsx
-  scene/{AtomicScene,AtomNode,ElectronCloud,EnergyLink,Nucleus,
-         SceneOrbitControls,ContextGuard,sceneContext}
+  scene/{AtomicScene,RtTopologyScene,rt/atomBatch,nucleusMotion,energyState,
+         filament,cloudShells,SceneOrbitControls,ContextGuard,sceneContext}
   overlays/{AtomicLegend,AtomicControls,AtomicLabels,AtomicTooltip,
             AtomicTelemetryStatus}
 tests/unit/{atomic-topology,telemetry,topology}/   incl. lane, lifecycle, orbit,

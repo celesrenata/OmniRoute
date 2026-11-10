@@ -1117,7 +1117,7 @@ Access via **Dashboard → Health**. Real-time system health overview with 6 car
 | **Signature Cache**   | Deduplication cache stats (active keys, hit rate)           |
 | **Latency Telemetry** | p50/p95/p99 latency aggregation per provider                |
 
-**Pro Tip:** The Health page auto-refreshes every 10 seconds. Use the circuit breaker card to identify which providers are experiencing issues.
+**Pro Tip:** The Health page auto-refreshes every 15 seconds. Use the circuit breaker card to identify which providers are experiencing issues.
 
 ---
 
@@ -1183,7 +1183,7 @@ Use the SSE URL `http://localhost:20128/api/mcp/sse` and a Bearer API key genera
 
 ### Scopes
 
-MCP currently defines 32 named scopes. Each Bearer key can be limited to specific scopes — see [MCP-SERVER.md](../frameworks/MCP-SERVER.md) for the authoritative scope and tool inventory and [A2A-SERVER.md](../frameworks/A2A-SERVER.md) for the JSON-RPC schema.
+MCP tool scopes: 17 named scopes in `MCP_SCOPE_LIST` (`src/shared/constants/mcpScopes.ts`) plus 18 more declared only as inline tool scopes on tool definitions (`execute:skills`, `read:catalog`, `read:gamification`, `read:local-corpus`, `read:memory`, `read:notion`, `read:obsidian`, `read:plugins`, `read:scripts`, `read:skills`, `read:tools`, `write:gamification`, `write:memory`, `write:notion`, `write:obsidian`, `write:plugins`, `write:scripts`, `write:skills`) = 35 distinct tool scopes in code (the MCP-SERVER.md table lists 33 — `read:scripts`/`write:scripts` are missing from it), plus the route-level `mcp:connect` scope (`src/shared/constants/managementScopes.ts`). Each Bearer key can be limited to specific scopes — see [MCP-SERVER.md](../frameworks/MCP-SERVER.md) for the authoritative scope and tool inventory and [A2A-SERVER.md](../frameworks/A2A-SERVER.md) for the JSON-RPC schema.
 
 ---
 

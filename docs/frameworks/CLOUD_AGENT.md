@@ -24,12 +24,12 @@ artifact, and supports follow-up messages and (in some providers) plan approval 
 
 ## Supported Agents
 
-| Provider ID    | Class              | Source                                | Upstream Base URL                       | Plan Approval |
-| -------------- | ------------------ | ------------------------------------- | --------------------------------------- | ------------- |
-| `jules`        | `JulesAgent`       | `src/lib/cloudAgent/agents/jules.ts`  | `https://jules.googleapis.com/v1alpha`  | Yes           |
-| `devin`        | `DevinAgent`       | `src/lib/cloudAgent/agents/devin.ts`  | `https://api.devin.ai/v1`               | Yes           |
-| `codex-cloud`  | `CodexCloudAgent`  | `src/lib/cloudAgent/agents/codex.ts`  | `https://api.openai.com/v1/codex/cloud` | No (auto)     |
-| `cursor-cloud` | `CursorCloudAgent` | `src/lib/cloudAgent/agents/cursor.ts` | `https://api.cursor.com/v0`             | No (auto)     |
+| Provider ID    | Class              | Source                                | Upstream Base URL                       | Plan Approval   |
+| -------------- | ------------------ | ------------------------------------- | --------------------------------------- | --------------- |
+| `jules`        | `JulesAgent`       | `src/lib/cloudAgent/agents/jules.ts`  | `https://jules.googleapis.com/v1alpha`  | Yes             |
+| `devin`        | `DevinAgent`       | `src/lib/cloudAgent/agents/devin.ts`  | `https://api.devin.ai/v1`               | No (auto-plans) |
+| `codex-cloud`  | `CodexCloudAgent`  | `src/lib/cloudAgent/agents/codex.ts`  | `https://api.openai.com/v1/codex/cloud` | No (auto)       |
+| `cursor-cloud` | `CursorCloudAgent` | `src/lib/cloudAgent/agents/cursor.ts` | `https://api.cursor.com/v0`             | No (auto)       |
 
 Registry: `src/lib/cloudAgent/registry.ts` — exports `getAgent(providerId)`,
 `getAvailableAgents()`, and `isCloudAgentProvider(providerId)`. The registry is a
@@ -311,9 +311,11 @@ upstream, terminate the task in the provider's own console.
 
 These auxiliary endpoints under `src/app/api/cloud/` are used by remote clients
 (the CLI, the Electron app, or sync workers) to read provider connection metadata
-and resolve model aliases. They are authenticated with an **API key**
-(via `validateApiKey`), not the management auth used by the task endpoints; what
-`/api/cloud/auth` returns depends on the key's scope (see below).
+and resolve model aliases. Auth is mixed: `POST /api/cloud/auth`,
+`POST /api/cloud/model/resolve`, and `GET /api/cloud/models/alias` use an **API key**
+(via `validateApiKey`), while `PUT /api/cloud/credentials/update` and
+`PUT /api/cloud/models/alias` require **management auth** (`requireManagementAuth`).
+What `/api/cloud/auth` returns depends on the key's scope (see below).
 
 | Method | Path                            | Purpose                                                             |
 | ------ | ------------------------------- | ------------------------------------------------------------------- |

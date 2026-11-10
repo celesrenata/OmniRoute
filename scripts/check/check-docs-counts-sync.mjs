@@ -247,6 +247,9 @@ function readCodeFacts() {
     'import {obsidianTools} from "./open-sse/mcp-server/tools/obsidianTools.ts";',
     'import {localCorpusTools} from "./open-sse/mcp-server/tools/localCorpusTools.ts";',
     'import {compressionTools} from "./open-sse/mcp-server/tools/compressionTools.ts";',
+    'import {catalogTools} from "./open-sse/mcp-server/tools/catalogTools.ts";',
+    'import {skillDiscoveryTools} from "./open-sse/mcp-server/tools/skillDiscoveryTools.ts";',
+    'import {scriptVaultTools} from "./open-sse/mcp-server/tools/scriptVaultTools.ts";',
     // Live provider total — the SAME collections gen-provider-reference.ts unions, so the
     // doc-vs-live check below cannot drift from the generator's definition of "provider".
     'import * as PROV from "./src/shared/constants/providers.ts";',
@@ -256,8 +259,9 @@ function readCodeFacts() {
     "PROV.SYSTEM_PROVIDERS];",
     "const pids=new Set();",
     "for(const c of provCols)for(const p of Object.values(c||{}))if(p&&p.id)pids.add(p.id);",
-    "const cols={MCP_TOOLS,memoryTools,skillTools,agentSkillTools,githubSkillTools,poolTools,",
-    "gamificationTools,pluginTools,notionTools,obsidianTools,localCorpusTools,compressionTools};",
+    "const cols={MCP_TOOLS,memoryTools,skillTools,agentSkillTools,catalogTools,skillDiscoveryTools,",
+    "githubSkillTools,poolTools,gamificationTools,pluginTools,notionTools,obsidianTools,",
+    "localCorpusTools,scriptVaultTools,compressionTools};",
     "const sc=new Set();",
     "for(const col of Object.values(cols))for(const t of Object.values(col))",
     "for(const x of (t?.scopes||[]))sc.add(x);",

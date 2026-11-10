@@ -278,7 +278,7 @@ table groups the actual directories and notable top-level files.
 | `auth/`           | `managementPassword.ts` (password reset / hashing)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `batches/`        | OpenAI Batches API service (`service.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `catalog/`        | OpenRouter catalog sync (`openrouterCatalog.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `cloudAgent/`     | Cloud agent registry: `api.ts`, `baseAgent.ts`, `db.ts`, `index.ts`, `registry.ts`, `types.ts`, `agents/{codex, devin, jules}.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `cloudAgent/`     | Cloud agent registry: `api.ts`, `baseAgent.ts`, `credentials.ts`, `db.ts`, `index.ts`, `julesApi.ts`, `registry.ts`, `types.ts`, `agents/{codex, cursor, devin, jules}.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `combos/`         | Combo resolution helpers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `compliance/`     | Audit + provider audit: `index.ts`, `providerAudit.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `config/`         | Runtime config glue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -348,10 +348,10 @@ Domain modules (each owns one or more tables): `apiKeys.ts`, `backup.ts`,
 `syncTokens.ts`, `tierConfig.ts`, `upstreamProxy.ts`, `versionManager.ts`,
 `webhooks.ts`.
 
-`migrations/` holds 168 versioned `.sql` files (idempotent, transactional) and is
+`migrations/` holds 199 versioned `.sql` files (idempotent, transactional) and is
 executed by `migrationRunner.ts` at boot.
 
-Tables created across the migrations (123 total):
+Tables created across the migrations (145 total):
 
 `a`, `account_key_limits`, `api_keys`, `batches`, `call_logs`,
 `combo_adaptation_state`, `combos`, `command_code_auth_sessions`,
@@ -449,12 +449,12 @@ open-sse/
 ├── types.d.ts
 ├── config/                 Provider registries, header profiles, identity, …
 ├── handlers/               Request handlers (chat, embeddings, audio, image, …)
-├── executors/              108 provider-specific HTTP executors
+├── executors/              135 provider-specific executor modules
 ├── translator/             Format conversion (OpenAI ↔ Claude ↔ Gemini ↔ Cursor ↔ Kiro)
 ├── transformer/            Responses API ↔ Chat Completions stream transformer
 ├── services/               80+ service modules (combos, fallback, quotas, identity, …)
 ├── utils/                  Streaming helpers, TLS client, AWS SigV4, proxy fetch, …
-└── mcp-server/             MCP server (3 transports, 33 scopes, 123 tools)
+└── mcp-server/             MCP server (3 transports, 35 scopes, 123 tools)
 ```
 
 ### 4.1 `open-sse/handlers/`
@@ -479,7 +479,7 @@ open-sse/
 
 ### 4.2 `open-sse/executors/`
 
-108 provider executors, each extending `BaseExecutor` (`base.ts`):
+135 executor modules, each extending `BaseExecutor` (`base.ts`) or supporting the executor registry:
 
 `antigravity`, `azure-openai`, `blackbox-web`, `cliproxyapi`,
 `chatgpt-web-codex`, `cloudflare-ai`, `codex`, `commandCode`, `cursor`, `default`, `devin-cli`,
@@ -488,27 +488,30 @@ open-sse/
 (shared identity helper) and `index.ts` (registry).
 
 > Note: providers not listed here are served by `default.ts` using the generic
-> OpenAI-compatible executor. The full provider catalog (355 providers) lives in
+> OpenAI-compatible executor. The full provider catalog (358 providers) lives in
 > `src/shared/constants/providers.ts`.
 
 ### 4.3 `open-sse/translator/`
 
 Hub-and-spoke translation (OpenAI is the hub).
 
-- **9 request translators** (`translator/request/`):
+- **10 request translators** (`translator/request/`):
   `antigravity-to-openai`, `claude-to-gemini`, `claude-to-openai`,
   `gemini-to-openai`, `openai-responses`, `openai-to-claude`,
-  `openai-to-cursor`, `openai-to-gemini`, `openai-to-kiro`.
-- **9 response translators** (`translator/response/`):
-  `claude-to-openai`, `cursor-to-openai`, `gemini-to-claude`, `gemini-to-openai`,
-  `kiro-to-openai`, `openai-responses`, `openai-to-antigravity`,
-  `openai-to-claude`.
-- **9 helpers** (`translator/helpers/`):
-  `claudeHelper`, `geminiHelper`, `geminiToolsSanitizer`, `maxTokensHelper`,
-  `openaiHelper`, `responsesApiHelper`, `schemaCoercion`, `toolCallHelper`, plus
-  helper tests.
+  `openai-to-clova`, `openai-to-cursor`, `openai-to-gemini`, `openai-to-kiro`.
+- **12 response translators** (`translator/response/`):
+  `claude-to-openai`, `clova-to-openai`, `cursor-to-openai`, `gemini-to-claude`,
+  `gemini-to-openai`, `kiro-to-openai`, `openai-responses`, `openai-to-antigravity`,
+  `openai-to-claude`, `openai-to-gemini`, `openai-to-gemini-sse`,
+  `responsesToolItem`.
+- **14 helpers** (`translator/helpers/`):
+  `claudeHelper`, `geminiHelper`, `geminiToolCallIds`, `geminiToolsSanitizer`,
+  `jsonUtil`, `markdownBoundary`, `maxTokensHelper`, `openaiHelper`,
+  `responsesApiHelper`, `responsesTerminalStatus`, `schemaCoercion`,
+  `strictSystemHoist`, `toolCallHelper`, `toolCallShim`, plus helper tests.
 - **Image helpers** (`translator/image/sizeMapper.ts`).
-- Top-level: `bootstrap.ts`, `formats.ts`, `registry.ts`, `index.ts`.
+- Top-level: `bootstrap.ts`, `formats.ts`, `registry.ts`, `index.ts`,
+  `deepseekWebTools.ts`, `paramSupport.ts`, `reasoningForwarding.ts`, `webTools.ts`.
 
 ### 4.4 `open-sse/transformer/`
 
@@ -521,7 +524,7 @@ Highlights (full list under `open-sse/services/`):
 
 | Concern              | Files                                                                                                                                                                                                                                                    |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Combo routing        | `combo.ts` (19 strategies), `comboConfig.ts`, `comboMetrics.ts`, `comboManifestMetrics.ts`, `comboAgentMiddleware.ts`                                                                                                                                    |
+| Combo routing        | `combo.ts` (20 strategies), `comboConfig.ts`, `comboMetrics.ts`, `comboManifestMetrics.ts`, `comboAgentMiddleware.ts`                                                                                                                                    |
 | Auto Combo engine    | `autoCombo/` — `engine.ts`, `scoring.ts`, `taskFitness.ts`, `virtualFactory.ts`, `modePacks.ts`, `autoPrefix.ts`, `persistence.ts`, `providerDiversity.ts`, `providerRegistryAccessor.ts`, `routerStrategy.ts`, `selfHealing.ts`, `index.ts`             |
 | Resilience           | `accountFallback.ts` (cooldown + lockout), `errorClassifier.ts`, `requestRejectedStreak.ts`, `emergencyFallback.ts`, `rateLimitManager.ts`, `rateLimitSemaphore.ts`, `accountSemaphore.ts`, `accountSelector.ts`                                         |
 | Quotas               | `quotaMonitor.ts`, `quotaPreflight.ts`, `bailianQuotaFetcher.ts`, `codexQuotaFetcher.ts`, `deepseekQuotaFetcher.ts`, `openrouterQuotaFetcher.ts`, `openrouterFreeWindow.ts`, `llmgatewayQuotaFetcher.ts`, `crofUsageFetcher.ts`, `antigravityCredits.ts` |
@@ -537,11 +540,11 @@ Highlights (full list under `open-sse/services/`):
 
 ### 4.6 `open-sse/mcp-server/`
 
-- **110 unique tools** wired in `server.ts` (45 canonical in `schemas/tools.ts` +
+- **123 unique tools** wired in `server.ts` (45 canonical in `schemas/tools.ts` +
   memory, skills, GitHub-skills, pool, gamification, plugin, Notion, Obsidian,
   local-corpus and compression modules — union counted by `countUniqueMcpTools`).
 - **3 transports**: stdio, HTTP Streamable, SSE.
-- **33 scopes** enforced at runtime — base list in `src/shared/constants/mcpScopes.ts`, full set is the union of the scopes declared by each tool module.
+- **35 scopes** enforced at runtime — base list in `src/shared/constants/mcpScopes.ts`, full set is the union of the scopes declared by each tool module.
 - Audit table: `mcp_tool_audit` (populated by `audit.ts`).
 - Files: `server.ts`, `index.ts`, `httpTransport.ts`, `audit.ts`, `scopeEnforcement.ts`,
   `runtimeHeartbeat.ts`, `descriptionCompressor.ts`, `schemas/{tools, a2a, audit, index}.ts`,
@@ -645,14 +648,14 @@ Two binaries are exposed in `package.json` → `bin`:
 
 Common commands:
 
-| Command                                                  | What it runs                                                     |
-| -------------------------------------------------------- | ---------------------------------------------------------------- |
-| `npm run test:unit`                                      | All `tests/unit/*.test.ts` via Node test runner (concurrency 10) |
-| `npm run test:vitest`                                    | Vitest suite (MCP, autoCombo, cache)                             |
-| `npm run test:e2e`                                       | Playwright UI suite                                              |
-| `npm run test:protocols:e2e`                             | MCP + A2A protocol e2e                                           |
-| `npm run test:coverage`                                  | Coverage gate (≥60% lines/statements/functions/branches)         |
-| `node --import tsx/esm --test tests/unit/<file>.test.ts` | Single file run                                                  |
+| Command                                                  | What it runs                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------------- |
+| `npm run test:unit`                                      | All `tests/unit/*.test.ts` via Node test runner (concurrency 4) |
+| `npm run test:vitest`                                    | Vitest suite (MCP, autoCombo, cache)                            |
+| `npm run test:e2e`                                       | Playwright UI suite                                             |
+| `npm run test:protocols:e2e`                             | MCP + A2A protocol e2e                                          |
+| `npm run test:coverage`                                  | Coverage gate (≥60% lines/statements/functions/branches)        |
+| `node --import tsx/esm --test tests/unit/<file>.test.ts` | Single file run                                                 |
 
 ---
 
@@ -696,7 +699,8 @@ Organized into 6 subfolders by purpose.
 Client request
   → /v1/chat/completions (route.ts)
      CORS preflight check
-     Zod validation (chatCompletionsSchema in shared/validation/schemas.ts)
+     Zod validation (chatCompletionsRouteShapeSchema shape gate in the route, deep
+     param validation in src/sse/handlers/chat.ts)
      Auth (extractApiKey + isValidApiKey OR requireManagementAuth)
      Policy engine (src/server/authz/pipeline.ts)
      Guardrails (PII masker, prompt injection, vision bridge)
@@ -785,7 +789,8 @@ See [A2A-SERVER.md § Adding a New Skill](../frameworks/A2A-SERVER.md). Skills l
 - **Naming**: files `camelCase` or `kebab-case`, components `PascalCase`,
   constants `UPPER_SNAKE`.
 - **ESLint**: `no-eval`, `no-implied-eval`, `no-new-func` = `error` everywhere;
-  `no-explicit-any` = `warn` in `open-sse/` and `tests/`, error elsewhere.
+  `no-explicit-any` = `error` in `open-sse/` and `tests/` (pre-existing violations
+  frozen via `config/quality/eslint-suppressions.json`).
 - **TypeScript**: `strict: false` (legacy posture). Prefer explicit types over
   inference for cross-module boundaries.
 - **Database**: never write raw SQL in routes or handlers — always go through

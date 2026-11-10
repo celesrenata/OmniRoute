@@ -31,7 +31,7 @@ Range:         1 - (1 - 0.60..0.90) * (1 - 0.46) = 78.4-94.6%
 
 ## What It Compresses
 
-The built-in catalog currently ships 49 filters across these categories:
+The built-in catalog currently ships 55 filters across these categories:
 
 | Category  | Examples                                                      |
 | --------- | ------------------------------------------------------------- |
@@ -42,6 +42,7 @@ The built-in catalog currently ships 49 filters across these categories:
 | `shell`   | `ls`, `find`, `grep`, generic shell logs                      |
 | `docker`  | `docker ps`, Docker logs                                      |
 | `infra`   | Terraform, OpenTofu, `systemctl status`                       |
+| `cloud`   | AWS, gcloud, and other cloud-provider command output          |
 | `generic` | JSON output, stack traces, generic output fallback            |
 
 The detector in `open-sse/services/compression/engines/rtk/commandDetector.ts` classifies output
@@ -425,9 +426,7 @@ Both the **head** and **tail** of each section are preserved; middle content is 
 ```json
 {
   "combo": "my-coding-combo",
-  "routing": {
-    /* ... */
-  },
+  "routing": {/* ... */},
   "compression": {
     "engine": "rtk",
     "intensity": "aggressive"
@@ -464,7 +463,7 @@ if (!result.passed) {
 
 ## Custom Filter Development (v3.8.16+)
 
-The `engines/rtk/filters/` directory contains **49+ built-in filter JSON files**. You can add your own to compress output from custom tools not covered by the defaults.
+The `engines/rtk/filters/` directory contains **55 built-in filter JSON files**. You can add your own to compress output from custom tools not covered by the defaults.
 
 ### Filter Schema (Zod)
 
@@ -603,7 +602,7 @@ To validate all installed filters, call `runRtkFilterTests()` which is exported 
 1. **Always include `tests[]`** — they prove your filter works and prevent regressions
 2. **Use `matchOutput` for short-circuits** — if a single line tells the story, replace the whole block
 3. **Prefer `keep` over `strip`** — explicit "always preserve" rules are safer than "always remove"
-4. **Test at all 3 intensity levels** — `minimal` should be a no-op, `aggressive` should still preserve errors
+4. **Test representative filters at the desired runtime intensity** — the verification helper itself checks inline filter samples only
 5. **Use the `unless` field** — guard short-circuits with "don't trigger if X is present"
 
 ---
@@ -618,32 +617,27 @@ When RTK compresses output aggressively, you can **recover the original text** f
 Original output (10K tokens)
         │
         ▼
-RTK compress (with rawOutput.enabled=true)
+RTK compress (with `rawOutputRetention` set to `failures` or `always`)
         │
         ├─▶ Compressed output (2K tokens)  ──▶ to LLM
         │
-        └─▶ Original output (10K tokens)   ──▶ stored in DB
-                                                  (linked by request_id)
+        └─▶ Redacted original output (10K tokens) ──▶ stored under `DATA_DIR/rtk/raw-output/`
 ```
 
 ### Enabling Raw Output Storage
 
-**Per-request** (in combo config):
+**Global RTK settings** use `rawOutputRetention` (`never`, `failures`, or `always`) and `rawOutputMaxBytes`:
 
 ```json
 {
-  "compression": {
-    "engine": "rtk",
-    "intensity": "aggressive",
-    "rawOutput": {
-      "enabled": true,
-      "maxBytes": 1048576 // 1MB cap
-    }
+  "rtkConfig": {
+    "rawOutputRetention": "failures",
+    "rawOutputMaxBytes": 1048576
   }
 }
 ```
 
-**Default**: `rawOutput.enabled: false` (saves storage).
+The default is `rawOutputRetention: "never"`. Retained output is redacted and written to `DATA_DIR/rtk/raw-output/`; compression stats expose a pointer ID for authenticated recovery.
 
 ### Storage Cost
 
@@ -667,11 +661,11 @@ if (raw) {
 ```
 
 The `pointerId` is returned in `CompressionStats.rtkRawOutputPointers[]` after compression.
-See `open-sse/services/compression/engines/rtk/rawOutput.ts:102` for the function signature.
+See `open-sse/services/compression/engines/rtk/rawOutput.ts:156` for the recovery function signature.
 
 ### The Verify Gate
 
-The **RTK Filter Verification** (`open-sse/services/compression/engines/rtk/verify.ts`) validates all filters against their `tests[]` and ensures behavior is correct at all 3 intensity levels.
+The verification helper checks each loaded filter's inline `tests[]` samples against the filter output. It does not iterate over RTK intensity levels; intensity is applied by the runtime engine separately.
 
 **Call `runRtkFilterTests()`** to run verification:
 
@@ -701,7 +695,7 @@ if (!result.passed) {
 4. `aggressive` intensity preserves errors, test failures, and stack traces
 5. Compressed output is never larger than original input
 
-- Source: `open-sse/services/compression/engines/rtk/` (63 files, ~70KB)
+- Source: `open-sse/services/compression/engines/rtk/` (78 files; measure with `find open-sse/services/compression/engines/rtk -type f | wc -l`)
 
 - **Before merging a filter change** — always ensure tests pass
 - **After upgrading RTK engine** — schema may have changed
@@ -715,4 +709,4 @@ if (!result.passed) {
 - [COMPRESSION_GUIDE.md](./COMPRESSION_GUIDE.md) — Full compression pipeline overview
 - [COMPRESSION_ENGINES.md](./COMPRESSION_ENGINES.md) — Engine registry and built-in engines
 - [EXTENDING_COMPRESSION.md](./EXTENDING_COMPRESSION.md) — Custom engines, language packs, stacked pipelines
-- Source: `open-sse/services/compression/engines/rtk/` (63 files, ~70KB)
+- Source: `open-sse/services/compression/engines/rtk/` (78 files; measure with `find open-sse/services/compression/engines/rtk -type f | wc -l`)

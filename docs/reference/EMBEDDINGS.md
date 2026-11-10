@@ -12,15 +12,15 @@ gate). Live-verified 2026-08-17 against OmniRoute 3.8.49 at
 
 ## Working model ids
 
-| Client id | HTTP | Vectors | Dim | Notes |
-| --- | --- | --- | --- | --- |
-| `openrouter/google/gemini-embedding-2` | 200 | batch 2 → 2 | 3072 | Works without a native Gemini key |
-| `openrouter/google/gemini-embedding-2-preview` | 200 | batch 2 → 2 | 3072 | Same space as the non-preview id |
-| `openrouter/google/gemini-embedding-001` | 200 | batch 2 → 2 | 3072 | Listed in `GET /v1/embeddings` |
-| `jina-ai/jina-embeddings-v5-omni-small` | 200 | batch 2 → 2 | 1024 | Canonical Jina omni id |
-| `jina/jina-embeddings-v5-omni-small` | 200 | batch 2 → 2 | 1024 | Alias; response `model` is `jina-ai/...` |
-| `jina-embeddings-v5-omni-small` | 200 | batch 2 → 2 | 1024 | Bare id also resolves |
-| `jina-ai/jina-embeddings-v5-omni-nano` | 200 | 1 → 1 | **768** | Different vector space from small |
+| Client id                                      | HTTP | Vectors     | Dim     | Notes                                    |
+| ---------------------------------------------- | ---- | ----------- | ------- | ---------------------------------------- |
+| `openrouter/google/gemini-embedding-2`         | 200  | batch 2 → 2 | 3072    | Works without a native Gemini key        |
+| `openrouter/google/gemini-embedding-2-preview` | 200  | batch 2 → 2 | 3072    | Same space as the non-preview id         |
+| `openrouter/google/gemini-embedding-001`       | 200  | batch 2 → 2 | 3072    | Listed in `GET /v1/embeddings`           |
+| `jina-ai/jina-embeddings-v5-omni-small`        | 200  | batch 2 → 2 | 1024    | Canonical Jina omni id                   |
+| `jina/jina-embeddings-v5-omni-small`           | 200  | batch 2 → 2 | 1024    | Alias; response `model` is `jina-ai/...` |
+| `jina-embeddings-v5-omni-small`                | 200  | batch 2 → 2 | 1024    | Bare id also resolves                    |
+| `jina-ai/jina-embeddings-v5-omni-nano`         | 200  | 1 → 1       | **768** | Different vector space from small        |
 
 `GET /v1/models` and `GET /v1/embeddings` listed
 `jina-ai/jina-embeddings-v5-omni-small` (1024) and
@@ -82,22 +82,13 @@ Native `gemini-embedding-2` cannot succeed from GitOps alone. A Google AI
 Studio key must be added as a `gemini` provider connection (dashboard or
 `GEMINI_API_KEY` imported into OmniRoute). That secret is not in this repo.
 
-### Jina multimodal path
+### Jina multimodal alias
 
-`POST /v1/multimodal-embeddings` → HTTP **404**
-
-```json
-{
-  "error": {
-    "message": "Unknown API route: /v1/multimodal-embeddings",
-    "type": "not_found",
-    "code": "unknown_route",
-    "path": "/v1/multimodal-embeddings"
-  }
-}
-```
-
-Use `POST /v1/embeddings` until an alias exists.
+`POST /v1/multimodal-embeddings` is supported — since 2026-08-18
+(`src/app/api/v1/multimodal-embeddings/route.ts` re-exports `GET`/`POST`/
+`OPTIONS` from `../embeddings/route`), it is an alias of `/v1/embeddings` with
+the same handler and catalog. (It returned HTTP 404 "Unknown API route" in the
+2026-08-17 audit above; that finding is stale.)
 
 ### Jina / Memorix image object
 

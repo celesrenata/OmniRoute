@@ -14,7 +14,6 @@ lastUpdated: 2026-08-07
 
 ## Why this exists
 
-
 - [OAuth 2.0 for native apps (PKCE)](https://developers.google.com/identity/protocols/oauth2/native-app) — OAuth client_id / client_secret for installed apps are public; PKCE provides the actual security.
 - [Firebase API keys](https://firebase.google.com/docs/projects/api-keys) — Web client identifiers are public by design.
 
@@ -54,7 +53,7 @@ When you need to embed a new upstream-provided value that:
 
 2. Add a new entry to `EMBEDDED_DEFAULTS` in `open-sse/utils/publicCreds.ts` with a **neutral key name** (`<provider>_id`, `<provider>_alt`, `<provider>_fb`, etc.). Do **not** use names like `client_secret` or `api_key` in the helper — those words trigger Semgrep generic-secret rules.
 
-3. Add a `keyof typeof EMBEDDED_DEFAULTS` to the public type union (it is inferred automatically).
+3. Nothing else to register: the public type union is `keyof typeof EMBEDDED_DEFAULTS` (`open-sse/utils/publicCreds.ts:196`), so it is inferred from the map automatically.
 
 4. In the consumer code, replace the hardcoded literal with:
 
@@ -88,9 +87,8 @@ When you need to embed a new upstream-provided value that:
 
 ### 2. Consumers
 
-- **Read from `resolvePublicCred()` / `resolvePublicCredMulti()` only** — never call `decodePublicCredBytes()` directly outside the helper.
-- The helper is intentionally cheap (linear byte XOR) and safe to call at module-load time; defaults are computed once.
-- The env override always wins. If a user sets `PROVIDER_OAUTH_CLIENT_SECRET=GOCSPX-myown`, the helper passes that raw value straight through.
+- `resolvePublicCredMulti(key, envNames)` walks the provided **environment variable names** in order and returns the first non-empty decoded value; if none are set, it decodes the embedded default for `key` (`open-sse/utils/publicCreds.ts:215-223`). It does not select among multiple embedded keys.
+- `EmbeddedDefaultKey` is inferred from the map; current entries include Gemini/Antigravity, Claude, Codex, Kimi, GitHub Copilot, Grok, Openference, Trae, Microsoft 365 Copilot, Adobe Firefly, and Muse defaults (`open-sse/utils/publicCreds.ts:127-196`).
 
 ### 3. Forbidden patterns
 

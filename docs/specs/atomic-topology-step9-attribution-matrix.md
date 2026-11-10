@@ -100,7 +100,9 @@ gained the W2 proven-linkage assertions (`runtime.providerId === "openai"`,
 
 W2 is descriptor-driven only: no scene changes. Pause, reduced-motion and
 WebGL context-loss freezes operate on the same contiguous per-atom motion
-state as Step 8 (`src/plugins/atomic-topology/scene/AtomNode.tsx`,
+state as Step 8 (since the ray-traced renderer, OR-ATOM-010/011/012, the
+per-atom motion state lives in `src/plugins/atomic-topology/scene/rt/atomBatch.ts`
+— one batched atom state — with the rotation smoothing in
 `src/plugins/atomic-topology/scene/nucleusMotion.ts`); the adapter stays pure
 (no `three`, no DOM, no clock — `resolveAtomDescriptors` is testable without
 WebGL).

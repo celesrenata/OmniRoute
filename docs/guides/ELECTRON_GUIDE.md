@@ -1,16 +1,16 @@
 ---
 title: "Electron Desktop Guide"
-version: 3.8.40
-lastUpdated: 2026-06-28
+version: 3.8.52
+lastUpdated: 2026-11-10
 ---
 
 # Electron Desktop Guide
 
 > **Source of truth:** `electron/` workspace
-> **Last updated:** 2026-06-28 — v3.8.40
+> **Last updated:** 2026-11-10 — v3.8.52
 
 OmniRoute ships a cross-platform desktop app (Windows / macOS / Linux) built on
-**Electron 41** + **electron-builder 26.10**. The desktop app spawns the Next.js
+**Electron 44** + **electron-builder 26.15**. The desktop app spawns the Next.js
 standalone server as a child process, points a `BrowserWindow` at it, and adds a
 system tray, auto-updater, IPC bridge, and zero-config secret bootstrap.
 
@@ -41,10 +41,10 @@ Confirmed from `electron/package.json`:
 
 | Package            | Version                                                   |
 | ------------------ | --------------------------------------------------------- |
-| `electron`         | `^43.4.1`                                                 |
+| `electron`         | `^44.4.3`                                                 |
 | `electron-builder` | `^26.15.3`                                                |
 | `electron-updater` | `^6.8.9`                                                  |
-| `better-sqlite3`   | root `^13.0.2` (Node-API prebuilds — no Electron rebuild) |
+| `better-sqlite3`   | root `^13.0.3` (Node-API prebuilds — no Electron rebuild) |
 | App version        | `3.8.0`                                                   |
 | App id             | `online.omniroute.desktop`                                |
 | Product name       | `OmniRoute`                                               |
@@ -71,16 +71,16 @@ The `electron/` workspace also exposes:
 ```
 electron/
 ├── package.json              # Electron deps + electron-builder config
-├── main.js                   # Main process (24 KB — see annotations below)
+├── main.js                   # Main process (~43 KB — see annotations below)
 ├── preload.js                # contextBridge IPC bridge
 ├── types.d.ts                # AppInfo / ServerStatus / ElectronAPI types
 ├── README.md                 # In-workspace notes
-├── assets/                   # icon.png, icon.ico, icon.icns, tray-icon.png
+├── assets/                   # icon.png, icon.ico, icon.icns, tray-icon.png, remoteServerPrompt.html
 └── dist-electron/            # electron-builder output (gitignored)
 
 scripts/
 ├── build/
-│   └── prepare-electron-standalone.mjs   # Stages .next/electron-standalone bundle
+│   └── prepare-electron-standalone.mjs   # Stages .build/electron-standalone bundle
 └── dev/
     └── smoke-electron-packaged.mjs       # Post-build smoke test
 ```
@@ -104,24 +104,35 @@ const VALID_CHANNELS = {
     "download-update",
     "install-update",
     "get-app-version",
+    "get-autostart-status",
+    "enable-autostart",
+    "disable-autostart",
+    "remote-server-prompt:get-initial-url",
   ],
-  send: ["window-minimize", "window-maximize", "window-close"],
+  send: [
+    "window-minimize",
+    "window-maximize",
+    "window-close",
+    "remote-server-prompt:submit",
+    "remote-server-prompt:cancel",
+  ],
   receive: ["server-status", "port-changed", "update-status"],
 };
 ```
 
 Exposed methods:
 
-| Renderer call                                                     | Type                       |
-| ----------------------------------------------------------------- | -------------------------- |
-| `getAppInfo()` → `{ name, version, platform, isDev, port }`       | invoke                     |
-| `openExternal(url)`                                               | invoke                     |
-| `getDataDir()`                                                    | invoke                     |
-| `restartServer()`                                                 | invoke                     |
-| `getAppVersion()`                                                 | invoke                     |
-| `checkForUpdates()` / `downloadUpdate()` / `installUpdate()`      | invoke                     |
-| `minimizeWindow()` / `maximizeWindow()` / `closeWindow()`         | send                       |
-| `onServerStatus(cb)` / `onPortChanged(cb)` / `onUpdateStatus(cb)` | receive (returns disposer) |
+| Renderer call                                                       | Type                       |
+| ------------------------------------------------------------------- | -------------------------- |
+| `getAppInfo()` → `{ name, version, platform, isDev, port }`         | invoke                     |
+| `openExternal(url)` (http/https only)                               | invoke                     |
+| `getDataDir()`                                                      | invoke                     |
+| `restartServer()`                                                   | invoke                     |
+| `getAppVersion()`                                                   | invoke                     |
+| `getAutostartStatus()` / `enableAutostart()` / `disableAutostart()` | invoke                     |
+| `checkForUpdates()` / `downloadUpdate()` / `installUpdate()`        | invoke                     |
+| `minimizeWindow()` / `maximizeWindow()` / `closeWindow()`           | send                       |
+| `onServerStatus(cb)` / `onPortChanged(cb)` / `onUpdateStatus(cb)`   | receive (returns disposer) |
 
 The receive helpers return a **disposer function** rather than relying on
 `removeAllListeners` — this prevents listener accumulation when React components
@@ -133,17 +144,33 @@ remount.
 runtime to avoid native-module ABI mismatch with system Node:
 
 ```js
-spawn(process.execPath, [serverScript], {
+spawn(nodeExecutable, [serverScript], {
   cwd: NEXT_SERVER_PATH,
-  env: { ...serverEnv, PORT, NODE_ENV: "production", ELECTRON_RUN_AS_NODE: "1", NODE_PATH },
+  env: {
+    ...serverEnv,
+    DATA_DIR,
+    PORT,
+    HOSTNAME: "127.0.0.1",
+    NODE_ENV: "production",
+    ELECTRON_RUN_AS_NODE: "1",
+    NODE_PATH,
+    NODE_OPTIONS,
+  },
   stdio: "pipe",
+  windowsHide: true,
+  shell: false,
 });
 ```
 
+(`nodeExecutable` is `process.execPath`, or the resolved macOS "OmniRoute
+Helper" binary on darwin — same Electron runtime, no second Dock icon, #7941.)
+
 Highlights:
 
-- `waitForServer()` polls the URL up to 30 s before showing the window (no blank screen on cold start).
-- `stdio: "pipe"` captures stdout/stderr; ready phrases (`Ready` / `listening`) emit `server-status: running` over IPC.
+- `waitForServer()` polls `/api/health/ping` up to 180 s (default) before showing
+  the window (no blank screen on cold start; the restart paths use 300 s).
+- `stdio: "pipe"` captures stdout/stderr; ready phrases (`Ready` / `started` /
+  `listening`) emit `server-status: running` over IPC.
 - `before-quit` waits up to 5 s for graceful SIGTERM (WAL checkpoint) then sends SIGKILL.
 - Port switcher in the tray (`20128`, `3000`, `8080`) stops and restarts the server, then reloads the BrowserWindow.
 
@@ -199,7 +226,7 @@ prefer the `.env` file, then fully quit (tray, **Quit**) and relaunch.
 Set via `session.defaultSession.webRequest.onHeadersReceived`. Notable directives:
 
 - `frame-ancestors 'none'`, `object-src 'none'`, `child-src 'none'`
-- `connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://*.omniroute.online https://*.omniroute.dev`
+- `connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* wss://localhost:* wss://127.0.0.1:* https://*.omniroute.online https://*.omniroute.dev`
 - Dev mode adds `'unsafe-eval'` to `script-src` only
 
 ## Auto-update
@@ -214,9 +241,10 @@ Uses `electron-updater` with the GitHub provider (`diegosouzapw/OmniRoute`).
 
 ## Build Pipeline
 
-1. `npm run build` → Next.js standalone in `.next/standalone`.
-2. `prepare-electron-standalone.mjs` → re-stages into `.next/electron-standalone` and rewrites absolute paths inside `server.js` + `required-server-files.json` so the bundle is relocatable.
-3. `electron-builder` packages `main.js`, `preload.js`, `node_modules`, and `extraResources: { ../.next/electron-standalone → app }`.
+1. `npm run build` → Next.js standalone in `.build/next/standalone`
+   (`NEXT_DIST_DIR` defaults to `.build/next`, not `.next`).
+2. `prepare-electron-standalone.mjs` → re-stages into `.build/electron-standalone` and rewrites absolute paths inside `server.js` + `required-server-files.json` so the bundle is relocatable.
+3. `electron-builder` packages `main.js`, `preload.js`, `node_modules`, and `extraResources: { ../.build/electron-standalone → app }`.
 
 ### Build targets
 

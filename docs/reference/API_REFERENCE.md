@@ -421,13 +421,13 @@ Clients that render a model picker should request `?prefix=alias` — this is wh
 
 ### No-thinking model variants
 
-For thinking-capable Claude models, `/v1/models` also advertises a **no-thinking** variant whose id is prefixed with `claude-3-omniroute-no-thinking/`:
+For thinking-capable Claude models, `/v1/models` also advertises a **no-thinking** variant whose id is prefixed with `no-think/` (`NO_THINKING_PREFIX` in `open-sse/utils/noThinkingAlias.ts:32`):
 
 ```
-claude-3-omniroute-no-thinking/<provider>/<model>
+no-think/<provider>/<model>
 ```
 
-Selecting this id (e.g. in a Claude Code config that always attaches a `thinking` block) resolves back to the real `<provider>/<model>` with reasoning suppressed — `thinking:{type:"disabled"}` on the `/v1/messages` path, or the `reasoning`/`reasoning_effort` fields dropped on the `/v1/chat/completions` path. The variant is only listed for Claude-family models that support thinking **and** honor `disabled` (so e.g. adaptive-only models that reject `disabled` are excluded). Operators can force the variant on or off per model via `ModelSpec.noThinkingAlias`.
+Selecting this id (e.g. in a Claude Code config that always attaches a `thinking` block) resolves back to the real `<provider>/<model>` with reasoning suppressed — `thinking:{type:"disabled"}` on the `/v1/messages` path, or `reasoning_effort:"none"` on the `/v1/chat/completions` path (plus dropping the `reasoning` object). The variant is only listed for Claude-family models that support thinking **and** honor `disabled` (so e.g. adaptive-only models that reject `disabled` are excluded). Operators can force the variant on or off per model via `ModelSpec.noThinkingAlias`; the `NO_THINKING_ALIAS_ENABLED` feature flag stops the ids from routing when off.
 
 ---
 
@@ -837,25 +837,25 @@ ordinary inference API keys. Credential families, scopes, and curl examples:
 
 ### Authentication
 
-| Endpoint                      | Method  | Description           |
-| ----------------------------- | ------- | --------------------- |
-| `/api/auth/login`             | POST    | Login                 |
-| `/api/auth/logout`            | POST    | Logout                |
-| `/api/settings/require-login` | GET/PUT | Toggle login required |
+| Endpoint                      | Method   | Description                                                                                      |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `/api/auth/login`             | POST     | Login                                                                                            |
+| `/api/auth/logout`            | POST     | Logout                                                                                           |
+| `/api/settings/require-login` | GET/POST | Toggle login required (`src/app/api/settings/require-login/route.ts` exports GET + POST, no PUT) |
 
 ### Provider Management
 
-| Endpoint                     | Method                | Description                                                                                               |
-| ---------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `/api/providers`             | GET/POST              | List / create providers                                                                                   |
-| `/api/providers/[id]`        | GET/PUT/DELETE        | Manage a provider                                                                                         |
-| `/api/providers/[id]/test`   | POST                  | Test provider connection                                                                                  |
-| `/api/providers/[id]/models` | GET                   | List provider models                                                                                      |
-| `/api/providers/validate`    | POST                  | Validate provider config                                                                                  |
-| `/api/providers/bulk`        | POST                  | Bulk-add API keys for ONE provider                                                                        |
-| `/api/providers/import`      | POST                  | Import a heterogeneous provider LIST from a parsed CSV/JSON file (#6836); per-row partial-failure results |
-| `/api/provider-nodes*`       | Various               | Provider node management                                                                                  |
-| `/api/provider-models`       | GET/POST/PATCH/DELETE | Custom models (add, update, hide/show, delete)                                                            |
+| Endpoint                     | Method                    | Description                                                                                               |
+| ---------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `/api/providers`             | GET/POST/PATCH/DELETE     | List / create / bulk-patch / delete providers (`src/app/api/providers/route.ts:115,176,461,540`)          |
+| `/api/providers/[id]`        | GET/PUT/PATCH/DELETE      | Manage a provider                                                                                         |
+| `/api/providers/[id]/test`   | POST                      | Test provider connection                                                                                  |
+| `/api/providers/[id]/models` | GET                       | List provider models                                                                                      |
+| `/api/providers/validate`    | POST                      | Validate provider config                                                                                  |
+| `/api/providers/bulk`        | POST                      | Bulk-add API keys for ONE provider                                                                        |
+| `/api/providers/import`      | POST                      | Import a heterogeneous provider LIST from a parsed CSV/JSON file (#6836); per-row partial-failure results |
+| `/api/provider-nodes*`       | Various                   | Provider node management                                                                                  |
+| `/api/provider-models`       | GET/POST/PUT/PATCH/DELETE | Custom models (add, update, hide/show, delete) (`src/app/api/provider-models/route.ts`)                   |
 
 ### OAuth Flows
 
@@ -865,13 +865,13 @@ ordinary inference API keys. Credential families, scopes, and curl examples:
 
 ### Routing & Config
 
-| Endpoint              | Method   | Description                   |
-| --------------------- | -------- | ----------------------------- |
-| `/api/models/alias`   | GET/POST | Model aliases                 |
-| `/api/models/catalog` | GET      | All models by provider + type |
-| `/api/combos*`        | Various  | Combo management              |
-| `/api/keys*`          | Various  | API key management            |
-| `/api/pricing`        | GET      | Model pricing                 |
+| Endpoint              | Method         | Description                                                   |
+| --------------------- | -------------- | ------------------------------------------------------------- |
+| `/api/models/alias`   | GET/PUT/DELETE | Model aliases (`src/app/api/models/alias/route.ts:15,96,155`) |
+| `/api/models/catalog` | GET            | All models by provider + type                                 |
+| `/api/combos*`        | Various        | Combo management                                              |
+| `/api/keys*`          | Various        | API key management                                            |
+| `/api/pricing`        | GET            | Model pricing                                                 |
 
 ### Usage & Analytics
 
@@ -917,15 +917,15 @@ ordinary inference API keys. Credential families, scopes, and curl examples:
 
 ### Monitoring
 
-| Endpoint                             | Method     | Description                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/sessions`                      | GET        | Active session tracking                                                                                                                                                                                                                                                                                                                                                                      |
-| `/api/rate-limits`                   | GET        | Per-account rate limits                                                                                                                                                                                                                                                                                                                                                                      |
-| `/api/monitoring/health`             | GET        | Health check + provider summary (`catalogCount`, `configuredCount`, `activeCount`, `monitoredCount`). Management view includes `credentialHealth`: probe-cache scalars, `failedConnections` when `failed>0`, and `staleDbNonOkCount` (SQLite sticky `test_status`, not the gauge). See [MONITORING_GUIDE.md](../ops/MONITORING_GUIDE.md#credentialhealth-probe-cache-vs-sqlite-test_status). |
-| `/api/cache/stats`                   | GET/DELETE | Cache stats / clear                                                                                                                                                                                                                                                                                                                                                                          |
-| `/api/modality-bridge/stats`         | GET        | In-memory `attempts`, successes/`bridged`, failures, cache hits, `totalLatencyMs`, `latencySamples`, sample-denominated `averageLatencyMs`, and last-use time (reset on restart; management auth)                                                                                                                                                                                            |
-| `/api/modality-bridge/video/runtime` | GET        | Strict trusted-loopback check before management auth/probe; sanitized FFmpeg/ffprobe availability and versions (no-store)                                                                                                                                                                                                                                                                    |
-| `/api/modality-bridge/video/extract` | POST       | Internal authenticated trusted-loopback byte broker; 50 MiB input, bounded queue/32 MiB output, `503` capacity, `499` disconnect, `504` deadline; not a public upload API                                                                                                                                                                                                                    |
+| Endpoint                             | Method     | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/sessions`                      | GET        | Active session tracking                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `/api/rate-limits`                   | GET/POST   | Per-account rate limits; `POST` toggles rate-limit protection for a connection (`toggleRateLimitSchema`, `src/app/api/rate-limits/route.ts:71`)                                                                                                                                                                                                                                                                                                                                   |
+| `/api/monitoring/health`             | GET/DELETE | Health check + provider summary (`catalogCount`, `configuredCount`, `activeCount`, `monitoredCount`). Management view includes `credentialHealth`: probe-cache scalars, `failedConnections` when `failed>0`, and `staleDbNonOkCount` (SQLite sticky `test_status`, not the gauge). `DELETE` resets all circuit breakers (`src/app/api/monitoring/health/route.ts:345`). See [MONITORING_GUIDE.md](../ops/MONITORING_GUIDE.md#credentialhealth-probe-cache-vs-sqlite-test_status). |
+| `/api/cache/stats`                   | GET/DELETE | Cache stats / clear                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `/api/modality-bridge/stats`         | GET        | In-memory `attempts`, successes/`bridged`, failures, cache hits, `totalLatencyMs`, `latencySamples`, sample-denominated `averageLatencyMs`, and last-use time (reset on restart; management auth)                                                                                                                                                                                                                                                                                 |
+| `/api/modality-bridge/video/runtime` | GET        | Strict trusted-loopback check before management auth/probe; sanitized FFmpeg/ffprobe availability and versions (no-store)                                                                                                                                                                                                                                                                                                                                                         |
+| `/api/modality-bridge/video/extract` | POST       | Internal authenticated trusted-loopback byte broker; 50 MiB input, bounded queue/32 MiB output, `503` capacity, `499` disconnect, `504` deadline; not a public upload API                                                                                                                                                                                                                                                                                                         |
 
 ### Backup & Export/Import
 
@@ -1146,18 +1146,28 @@ Notes:
 ## Telemetry
 
 ```bash
-# Get latency telemetry summary (p50/p95/p99 per provider)
+# Latency telemetry summary over a rolling window (?windowMs=, default 300000)
 GET /api/telemetry/summary
 ```
 
-**Response:**
+**Response** (global aggregate — NOT per-provider; `buildTelemetryPayload` in `src/lib/monitoring/observability.ts:328`):
 
 ```json
 {
-  "providers": {
-    "claudeCode": { "p50": 245, "p95": 890, "p99": 1200, "count": 150 },
-    "github": { "p50": 180, "p95": 620, "p99": 950, "count": 320 }
-  }
+  "count": 470,
+  "totalRequests": 470,
+  "avg": 320,
+  "avgLatencyMs": 320,
+  "p50": 245,
+  "p95": 890,
+  "p99": 1200,
+  "phaseBreakdown": { "upstream": { "count": 470, "p50": 200, "p95": 800, "avg": 260 } },
+  "sessions": { "activeCount": 3, "stickyBoundCount": 1 },
+  "quotaMonitor": { "active": 0, "alerting": 0, "exhausted": 0, "errors": 0, "statusCounts": {} },
+  "uptime": 86400,
+  "memoryUsage": { "rss": 123456789 },
+  "activeConnections": 3,
+  "errorRate": 0
 }
 ```
 
@@ -1183,7 +1193,7 @@ Content-Type: application/json
 }
 ```
 
-> **Schema notes** (`setBudgetSchema`): `apiKeyId` is required; at least one of `dailyLimitUsd`, `weeklyLimitUsd`, or `monthlyLimitUsd` must be greater than zero. Optional fields: `warningThreshold` (0–1), `resetInterval` (`daily` | `weekly` | `monthly`), `resetTime` (`HH:MM`). The legacy `{keyId, limit, period}` shape returns `400 Bad Request`.
+> **Schema notes** (`setBudgetSchema`, `src/shared/validation/schemas/keys.ts:86`): `apiKeyId` is required; all three limit fields are optional and must be ≥ 0 (0 means "no limit for this period" — there is no "at least one must be > 0" requirement, see #3537). Optional fields: `warningThreshold` (0–1), `resetInterval` (`daily` | `weekly` | `monthly`), `resetTime` (`HH:MM`). The legacy `{keyId, limit, period}` shape returns `400 Bad Request`.
 
 ## Token Limits
 
@@ -1360,17 +1370,19 @@ Skill framework for extending OmniRoute with custom executable handlers, plus ma
 | Method | Path                              | Description                                                                                                                                                |
 | ------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/skills`                     | List installed skills — filterable by `?q=`, `?mode=on\|off\|auto`, `?source=skillsmp\|skillssh\|local`, paginated                                         |
-| GET    | `/api/skills/[id]`                | Retrieve one skill                                                                                                                                         |
+| POST   | `/api/skills/hub`                 | Skill Hub install of an instruction-only SKILL.md skill — body: `{name, description, content, domain?, version?, tags?, overwrite?}`. Scope `write:skills` |
+| DELETE | `/api/skills/hub?id=`             | Remove an imported Skill Hub skill (`imported:<domain>/<slug>`). Scope `write:skills`                                                                      |
 | PUT    | `/api/skills/[id]`                | Update skill (name, description, mode, schema, handler, tags)                                                                                              |
 | DELETE | `/api/skills/[id]`                | Uninstall a skill                                                                                                                                          |
 | POST   | `/api/skills/install`             | Install a skill from a raw manifest — body: `{name, version, description, schema:{input, output}, handlerCode, apiKeyId?}`                                 |
-| POST   | `/api/skills/hub`                 | Skill Hub install of an instruction-only SKILL.md skill — body: `{name, description, content, domain?, version?, tags?, overwrite?}`. Scope `write:skills` |
-| DELETE | `/api/skills/hub?id=`             | Remove an imported Skill Hub skill (`imported:<domain>/<slug>`). Scope `write:skills`                                                                      |
 | GET    | `/api/skills/executions`          | List recent skill executions (audit trail with inputs/outputs/duration)                                                                                    |
 | GET    | `/api/skills/marketplace?q=...`   | Search/popular list from the SkillsMP marketplace (requires `skillsmpApiKey` setting)                                                                      |
 | POST   | `/api/skills/marketplace/install` | Install a skill by id from SkillsMP                                                                                                                        |
 | GET    | `/api/skills/skillssh?q=&limit=`  | Search the skills.sh registry                                                                                                                              |
 | POST   | `/api/skills/skillssh/install`    | Install a skill by id from skills.sh                                                                                                                       |
+
+> [!NOTE]
+> There is no `GET /api/skills/[id]` — the `[id]` route exports only PUT/DELETE (`src/app/api/skills/[id]/route.ts`).
 
 **Auth:** management session/API key. Marketplace search routes accept either management auth or a Bearer API key (`isAuthenticated`).
 
@@ -1445,7 +1457,7 @@ Supported methods (all gated on `settings.a2aEnabled`):
 | `tasks/get`      | Fetch a task by `taskId`                                           |
 | `tasks/cancel`   | Cancel a task by `taskId`                                          |
 
-Built-in skills: `smart-routing`, `quota-management`, `provider-discovery`, `cost-analysis`, `health-report`.
+Built-in skills: `smart-routing`, `quota-management`, `provider-discovery`, `cost-analysis`, `health-report`, `list-capabilities` (`A2A_SKILL_HANDLERS` in `src/lib/a2a/taskExecution.ts:138`).
 
 ### Agent Card
 
@@ -1453,19 +1465,20 @@ Built-in skills: `smart-routing`, `quota-management`, `provider-discovery`, `cos
 GET /.well-known/agent.json
 ```
 
-Returns the public A2A agent card (name, description, capabilities, skill catalog, auth scheme) — cached publicly for 1h. No auth required.
+Returns the public A2A agent card (name, description, capabilities, skill catalog, auth scheme) — cached publicly for 1h (`Cache-Control: public, max-age=3600`, `src/app/.well-known/agent.json/route.ts:115`). No auth required. The A2A Protocol v1.0-shape card is served in parallel at `GET /.well-known/agent-card.json` (same caching; `src/app/.well-known/agent-card.json/route.ts:120`).
 
 ### REST helpers
 
-| Method | Path                         | Description                                                                                                     |
-| ------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/a2a/status`            | A2A enabled + task stats + cached agent card summary                                                            |
-| GET    | `/api/a2a/tasks`             | List tasks — `?state=submitted\|working\|completed\|failed\|cancelled`, `?skill=`, `?limit=` (≤200), `?offset=` |
-| POST   | `/api/a2a/tasks`             | (Not implemented as a REST helper — create via JSON-RPC `message/send`)                                         |
-| GET    | `/api/a2a/tasks/[id]`        | Retrieve one task                                                                                               |
-| POST   | `/api/a2a/tasks/[id]/cancel` | Cancel a task                                                                                                   |
+| Method | Path                         | Description                                                                                                                                                                     |
+| ------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/a2a/status`            | A2A enabled + task stats + cached agent card summary                                                                                                                            |
+| GET    | `/api/a2a/tasks`             | List tasks — `?state=submitted\|working\|completed\|failed\|cancelled`, `?skill=`, `?limit=` (≤200), `?offset=`                                                                 |
+| POST   | `/api/a2a/tasks`             | Delegate a Conductor fleet task (skills `conductor` / `conductor-cli-<profile>`); requires `messages[]` + `metadata.conductor.repo.url`; returns `201` with `conductor_task_id` |
+| GET    | `/api/a2a/tasks/history`     | Task history                                                                                                                                                                    |
+| GET    | `/api/a2a/tasks/[id]`        | Retrieve one task                                                                                                                                                               |
+| POST   | `/api/a2a/tasks/[id]/cancel` | Cancel a task                                                                                                                                                                   |
 
-**Auth:** the REST helpers run without management auth (dashboard-readable); the JSON-RPC `/a2a` route uses Bearer `OMNIROUTE_API_KEY` if configured.
+**Auth:** the REST helpers go through `authorizeA2ATaskRoute` (`src/app/api/a2a/_auth.ts`): with `REQUIRE_API_KEY=true` a valid OmniRoute key or management session is mandatory; otherwise a management session or a valid key — and only in the keyless `requireLogin=false` default are they open (owner-scoped for key-authenticated callers). The JSON-RPC `/a2a` route uses Bearer `OMNIROUTE_API_KEY` if configured.
 
 ---
 
@@ -1474,7 +1487,7 @@ Returns the public A2A agent card (name, description, capabilities, skill catalo
 | Method | Path | Description |
 | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------- |
 | POST | `/api/cloud/auth` | Verify a Bearer key and return masked provider connections + model aliases for cloud sync clients |
-| POST | `/api/cloud/credentials/update` | Update encrypted credentials for a cloud-synced provider |
+| PUT | `/api/cloud/credentials/update` | Update encrypted credentials for a cloud-synced provider |
 | POST | `/api/cloud/model/resolve` | Resolve a logical model id to a concrete provider/model using the local routing table |
 | GET | `/api/cloud/models/alias` | List model aliases as exposed to cloud sync |
 | GET | `/api/assess` | Read latest assessment categorizations (per-provider/model) |
@@ -1482,7 +1495,8 @@ Returns the public A2A agent card (name, description, capabilities, skill catalo
 | GET | `/api/evals` | List built-in eval suites + most recent runs |
 | POST | `/api/evals` | Trigger an eval run |
 | POST | `/api/evals/suites` | Create a custom eval suite — body validated by `evalSuiteSaveSchema` |
-| GET | `/api/evals/suites/[id]` | Retrieve a custom eval suite |
+| GET/PUT/DELETE | `/api/evals/suites/[suiteId]` | Retrieve / update / delete a custom eval suite (`src/app/api/evals/suites/[suiteId]/route.ts`) |
+| GET | `/api/evals/[suiteId]` | Retrieve an eval run by suite id |
 
 **Auth:** `/api/cloud/auth` validates a Bearer key directly and returns the masked key and `projectId` of each connection only for a key with the `manage` / `admin` scope; the other `/api/cloud/*`, `/api/evals/*`, and `/api/assess` routes require management session/API key. `/api/assess` POST uses `validateBody` with a discriminated-union scope schema.
 
@@ -1542,89 +1556,75 @@ diversity. These power the `/dashboard/analytics/*` pages.
 
 ### Auto-routing analytics
 
-| Method | Path                                 | Description                                                                                        |
-| ------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| GET    | `/api/analytics/auto-routing`        | Aggregate auto-routing stats: total calls, strategy distribution, tier distribution, top providers |
-| GET    | `/api/analytics/auto-routing?days=7` | Time-windowed stats (default 24h)                                                                  |
+| Method | Path                          | Description                                                                    |
+| ------ | ----------------------------- | ------------------------------------------------------------------------------ |
+| GET    | `/api/analytics/auto-routing` | Aggregate auto-routing stats: total requests, variant breakdown, top providers |
 
-**Response example**:
+**Response shape** (`src/app/api/analytics/auto-routing/route.ts:32`):
 
 ```json
 {
-  "window": "24h",
-  "totalCalls": 1234,
-  "strategyBreakdown": {
-    "rules": 800,
-    "cost": 200,
-    "latency": 150,
-    "sla-aware": 50,
-    "lkgp": 34
-  },
-  "tierBreakdown": {
-    "ultra": 100,
-    "pro": 500,
-    "standard": 400,
-    "free": 234
-  },
-  "topProviders": [
-    { "provider": "openai", "calls": 500, "avgLatencyMs": 850 },
-    { "provider": "anthropic", "calls": 300, "avgLatencyMs": 1200 }
-  ]
+  "totalRequests": 1234,
+  "variantBreakdown": { "auto": 800, "auto/lkgp": 434 },
+  "topProviders": [{ "provider": "openai", "count": 500 }]
 }
 ```
 
+There is no `?days=` parameter and no strategy/tier breakdown — the handler reads
+`getAutoRoutingTotalCount()` + `getAutoRoutingVariantBreakdown()` +
+`getAutoRoutingTopProviders()` only.
+
 ### Compression analytics
 
-| Method | Path                         | Description                                                                           |
-| ------ | ---------------------------- | ------------------------------------------------------------------------------------- |
-| GET    | `/api/analytics/compression` | Aggregate compression stats: tokens saved, savings %, mode distribution, engine usage |
+| Method | Path                         | Description                                                    |
+| ------ | ---------------------------- | -------------------------------------------------------------- |
+| GET    | `/api/analytics/compression` | Compression stats — `?since=24h\|7d\|30d\|all` (default `24h`) |
 
-**Response example**:
+**Response shape** (`CompressionAnalyticsSummary` in `src/lib/db/compressionAnalytics.ts:52`):
 
 ```json
 {
-  "window": "24h",
-  "totalOriginalTokens": 5000000,
-  "totalCompressedTokens": 3500000,
-  "totalSavings": 1500000,
-  "savingsPct": 30.0,
-  "modeBreakdown": {
-    "lite": 400,
-    "standard": 600,
-    "aggressive": 100,
-    "ultra": 50,
-    "rtk": 84
+  "totalRequests": 1534,
+  "totalTokensSaved": 1500000,
+  "avgSavingsPct": 30.0,
+  "avgDurationMs": 42,
+  "byMode": {
+    "standard": { "count": 600, "tokensSaved": 700000, "avgSavingsPct": 28.5, "skipped": 12 }
   },
-  "engineBreakdown": {
-    "caveman": 800,
-    "rtk": 434
-  }
+  "byEngine": { "caveman": { "count": 800, "tokensSaved": 900000, "avgSavingsPct": 31.0 } },
+  "byCompressionCombo": {},
+  "byProvider": {},
+  "last24h": [{ "hour": "2026-08-31T12:00:00.000Z", "count": 40, "tokensSaved": 52000 }],
+  "totalSkipped": 84,
+  "bySkipReason": { "no_savings": 84 },
+  "validationFallbacks": 0
 }
 ```
 
 ### Provider diversity tracking
 
-| Method | Path                       | Description                                                                                              |
-| ------ | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/analytics/diversity` | Shannon entropy-based diversity tracking: prevents single points of failure by measuring provider spread |
+| Method | Path                       | Description                                                                                     |
+| ------ | -------------------------- | ----------------------------------------------------------------------------------------------- |
+| GET    | `/api/analytics/diversity` | Shannon-entropy diversity score over a rolling in-memory window (default: 200 entries / 1h TTL) |
 
-**Response example**:
+**Response shape** (`getDiversityReport()` in `open-sse/services/autoCombo/providerDiversity.ts:131`):
 
 ```json
 {
-  "window": "24h",
-  "shannonEntropy": 2.45,
-  "maxEntropy": 3.17,
-  "diversityRatio": 0.77,
-  "providerUsage": {
-    "openai": 0.4,
-    "anthropic": 0.25,
-    "google": 0.2,
-    "kiro": 0.15
+  "score": 0.77,
+  "totalRequests": 120,
+  "providers": {
+    "openai": { "count": 48, "share": 0.4 },
+    "anthropic": { "count": 30, "share": 0.25 }
   },
-  "warnings": ["OpenAI accounts for 40% of traffic — consider diversifying"]
+  "windowSize": 200,
+  "ttlMs": 3600000
 }
 ```
+
+`score` is normalized Shannon entropy in [0..1] (0 = all traffic on one provider). There are no
+`shannonEntropy`/`maxEntropy`/`diversityRatio`/`warnings` fields and no `?window=` parameter —
+the window is fixed by the tracker config.
 
 **Auth:** Requires management session or management-scoped API key.
 
@@ -1634,12 +1634,12 @@ diversity. These power the `/dashboard/analytics/*` pages.
 
 Admin-only endpoints for operational management.
 
-| Method | Path                     | Description                                                                                 |
-| ------ | ------------------------ | ------------------------------------------------------------------------------------------- |
-| GET    | `/api/admin/concurrency` | Read current concurrency limits (global + per-provider)                                     |
-| POST   | `/api/admin/concurrency` | Update concurrency limits — body: `{global?: number, perProvider?: Record<string, number>}` |
+| Method | Path                     | Description                                                                                      |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| GET    | `/api/admin/concurrency` | Read rate-limit + account-semaphore status (`src/app/api/admin/concurrency/route.ts:10`)         |
+| POST   | `/api/admin/concurrency` | Run an action — `?action=reset-semaphores` resets all account semaphores (only supported action) |
 
-**Auth:** Requires management session with admin scope.
+**Auth:** Requires management session (`requireManagementAuth`) — the handler does not additionally check an admin scope.
 
 ---
 
@@ -1648,16 +1648,16 @@ Admin-only endpoints for operational management.
 Manage CLI tools that integrate with OmniRoute (antigravity, commandCode,
 devin-cli, etc.). See [Provider Reference](./PROVIDER_REFERENCE.md) for the full list.
 
-| Method | Path                                    | Description                                                                                                                                       |
-| ------ | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/cli-tools/all-statuses`           | Status of all CLI tools (installed, version, last seen)                                                                                           |
-| GET    | `/api/cli-tools/status`                 | Status detail for one CLI tool (`?tool=` query)                                                                                                   |
-| POST   | `/api/cli-tools/apply`                  | Write a tool's generated config (`dryRun` previews; `422` + `containerEphemeralTarget` when containerized; `migration` notes a legacy Codex YAML) |
-| GET    | `/api/cli-tools/backups`                | List CLI tool configuration backups                                                                                                               |
-| POST   | `/api/cli-tools/backups`                | Create a backup of all CLI tool configurations                                                                                                    |
-| POST   | `/api/cli-tools/backups`                | Restore: same endpoint with `{tool, backupId}` in the body restores that backup                                                                   |
-| GET    | `/api/cli-tools/antigravity-mitm`       | Antigravity MITM proxy status (the "antigravity-mitm" CLI tool)                                                                                   |
-| POST   | `/api/cli-tools/antigravity-mitm/alias` | Configure antigravity-mitm aliases                                                                                                                |
+| Method  | Path                                    | Description                                                                                                                                        |
+| ------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET     | `/api/cli-tools/all-statuses`           | Status of all CLI tools (installed, version, last seen)                                                                                            |
+| GET     | `/api/cli-tools/status`                 | Batch runtime + config status for ALL CLI tools (iterates `CLI_TOOL_IDS` — no per-tool `?tool=` param; `src/app/api/cli-tools/status/route.ts:24`) |
+| POST    | `/api/cli-tools/apply`                  | Write a tool's generated config (`dryRun` previews; `422` + `containerEphemeralTarget` when containerized; `migration` notes a legacy Codex YAML)  |
+| GET     | `/api/cli-tools/backups`                | List CLI tool configuration backups                                                                                                                |
+| POST    | `/api/cli-tools/backups`                | Create a backup of all CLI tool configurations; with `{tool, backupId}` in the body it restores that backup instead                                |
+| DELETE  | `/api/cli-tools/backups`                | Delete one backup — body `{tool, backupId}`                                                                                                        |
+| GET     | `/api/cli-tools/antigravity-mitm`       | Antigravity MITM proxy status (the "antigravity-mitm" CLI tool); `POST` starts, `DELETE` stops it                                                  |
+| GET/PUT | `/api/cli-tools/antigravity-mitm/alias` | Read / configure antigravity-mitm aliases (`cliMitmAliasUpdateSchema`)                                                                             |
 
 **Auth:** Requires management session.
 
@@ -1667,15 +1667,15 @@ devin-cli, etc.). See [Provider Reference](./PROVIDER_REFERENCE.md) for the full
 
 Manage AI agent skills (similar to OpenAI's custom GPTs but for agents).
 
-| Method | Path                         | Description                                                                             |
-| ------ | ---------------------------- | --------------------------------------------------------------------------------------- |
-| GET    | `/api/agent-skills`          | List all agent skills (built-in + custom)                                               |
-| GET    | `/api/agent-skills/[id]`     | Get a specific agent skill                                                              |
-| POST   | `/api/agent-skills`          | Create a custom agent skill — body: `{name, description, prompt, model?, temperature?}` |
-| PUT    | `/api/agent-skills/[id]`     | Update a custom agent skill                                                             |
-| DELETE | `/api/agent-skills/[id]`     | Delete a custom agent skill                                                             |
-| GET    | `/api/agent-skills/[id]/raw` | Get raw prompt + metadata (no execution)                                                |
-| POST   | `/api/agent-skills/generate` | AI-generate a new skill from a natural language description                             |
+| Method | Path                         | Description                                                                      |
+| ------ | ---------------------------- | -------------------------------------------------------------------------------- |
+| GET    | `/api/agent-skills`          | List all agent skills (built-in catalog; `?category=api\|cli`, `?area=` filters) |
+| GET    | `/api/agent-skills/coverage` | Coverage report for the catalog (`computeCoverage`)                              |
+| GET    | `/api/agent-skills/[id]`     | Get a specific agent skill (`404` when not in the catalog)                       |
+| GET    | `/api/agent-skills/[id]/raw` | Get raw prompt + metadata (no execution)                                         |
+| POST   | `/api/agent-skills/generate` | AI-generate a new skill from a natural language description                      |
+
+> Read-only catalog: there is no `POST`/`PUT`/`DELETE` on `/api/agent-skills` — the built-in catalog is filesystem-backed (`src/lib/agentSkills/catalog.ts`) and each route exports only `GET` (list/`[id]`/`raw`/`coverage`) plus the single `POST /generate`.
 
 **Auth:** Requires management session or management-scoped API key.
 
@@ -1702,14 +1702,14 @@ Manage the semantic cache and reasoning cache.
 
 Manage persistent memory (FTS5 + vector embeddings).
 
-| Method | Path               | Description                                                             |
-| ------ | ------------------ | ----------------------------------------------------------------------- |
-| GET    | `/api/memory`      | List memory entries (filter by scope, type, search query)               |
-| POST   | `/api/memory`      | Create a new memory entry — body: `{scope, type, content, metadata?}`   |
-| GET    | `/api/memory/[id]` | Get a specific memory entry                                             |
-| PUT    | `/api/memory/[id]` | Update a memory entry                                                   |
-| DELETE | `/api/memory/[id]` | Delete a memory entry                                                   |
-| GET    | `/api/memory?q=`   | Search memory (FTS5 + vector) — stats are included in the same response |
+| Method | Path               | Description                                                                                                                                                      |
+| ------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/memory`      | List memory entries (filter by scope, type, search query)                                                                                                        |
+| POST   | `/api/memory`      | Create a new memory entry — body: `{content, key, type?, sessionId?, apiKeyId?, metadata?, expiresAt?}` (`createMemorySchema`, `src/app/api/memory/route.ts:12`) |
+| GET    | `/api/memory/[id]` | Get a specific memory entry                                                                                                                                      |
+| PUT    | `/api/memory/[id]` | Update a memory entry                                                                                                                                            |
+| DELETE | `/api/memory/[id]` | Delete a memory entry                                                                                                                                            |
+| GET    | `/api/memory?q=`   | Search memory (FTS5 + vector) — stats are included in the same response                                                                                          |
 
 **Auth:** Requires management session or management-scoped API key.
 
@@ -1770,15 +1770,19 @@ See [Skills Framework](../frameworks/SKILLS.md) for full details.
 
 Manage OmniRoute plugins (third-party extensions).
 
-| Method | Path                               | Description                           |
-| ------ | ---------------------------------- | ------------------------------------- |
-| GET    | `/api/plugins`                     | List installed plugins                |
-| POST   | `/api/plugins/marketplace/install` | Install a plugin from the marketplace |
-| DELETE | `/api/plugins/[name]`              | Uninstall a plugin                    |
-| POST   | `/api/plugins/[name]/activate`     | Activate a plugin                     |
-| POST   | `/api/plugins/[name]/deactivate`   | Deactivate a plugin                   |
-| GET    | `/api/plugins/[name]/config`       | Get plugin configuration              |
-| PUT    | `/api/plugins/[name]/config`       | Update plugin configuration           |
+| Method | Path                               | Description                                                                                     |
+| ------ | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| GET    | `/api/plugins`                     | List installed plugins                                                                          |
+| POST   | `/api/plugins`                     | Install a plugin from a local absolute path — body `{path}` (`src/app/api/plugins/route.ts:45`) |
+| GET    | `/api/plugins/marketplace`         | List marketplace plugins                                                                        |
+| POST   | `/api/plugins/marketplace/install` | Install a plugin from the marketplace — body `{name}`                                           |
+| POST   | `/api/plugins/scan`                | Scan the plugin directory for new plugins                                                       |
+| GET    | `/api/plugins/[name]`              | Get one plugin                                                                                  |
+| DELETE | `/api/plugins/[name]`              | Uninstall a plugin                                                                              |
+| POST   | `/api/plugins/[name]/activate`     | Activate a plugin                                                                               |
+| POST   | `/api/plugins/[name]/deactivate`   | Deactivate a plugin                                                                             |
+| GET    | `/api/plugins/[name]/config`       | Get plugin configuration                                                                        |
+| PUT    | `/api/plugins/[name]/config`       | Update plugin configuration                                                                     |
 
 **Auth:** Requires management session.
 
@@ -1804,8 +1808,6 @@ Inspect the runtime guardrails (PII detection, prompt injection detection, visio
 **Auth:** Requires management session.
 
 See [Security > Guardrails](../security/GUARDRAILS.md) for full details.
-
----
 
 ---
 

@@ -90,16 +90,16 @@ This is NOT an external protocol — it's an internal registry that powers the "
 
 ### REST API
 
-| Endpoint          | Method | Description                                                   | Auth    |
-| ----------------- | ------ | ------------------------------------------------------------- | ------- |
-| `/api/acp/agents` | GET    | List detected + custom agents (installed/total counts)        | API key |
-| `/api/acp/agents` | POST   | Add/update/remove custom agent (action discriminator in body) | API key |
+| Endpoint          | Method | Description                                                                     | Auth    |
+| ----------------- | ------ | ------------------------------------------------------------------------------- | ------- |
+| `/api/acp/agents` | GET    | List detected + custom agents (installed/total counts)                          | API key |
+| `/api/acp/agents` | POST   | Add custom agent or `action: "refresh"` (see `src/app/api/acp/agents/route.ts`) | API key |
+| `/api/acp/agents` | DELETE | Remove a custom agent by id                                                     | API key |
 
 Body shape for POST (`customAgentBodySchema` in `src/app/api/acp/agents/route.ts`):
 
 ```json
 {
-  "action": "add|update|remove",
   "id": "cursor",
   "name": "Cursor",
   "binary": "/usr/local/bin/cursor",
