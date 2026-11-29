@@ -222,14 +222,18 @@ export async function evaluateExecuteTargetGates(opts: {
     Boolean(provider && provider !== "unknown") &&
     state.transientRateLimitedProviders.has(provider);
   const abortSignal = state.abortControllers.get(i)?.signal;
+  // The reason the previous leg did not serve (its recorded outcome kind), for X-OmniRoute-Fallback-Reason.
+  const lastComboError = state.comboErrors[state.comboErrors.length - 1];
+  const fallbackReason = i > 0 ? (lastComboError?.kind ?? "skipped") : null;
   const targetForAttempt = allowRateLimitedConnection
     ? {
         ...target,
         allowRateLimitedConnection: true,
         modelAbortSignal: abortSignal,
         fallbackAttempts: i,
+        fallbackReason,
       }
-    : { ...target, modelAbortSignal: abortSignal, fallbackAttempts: i };
+    : { ...target, modelAbortSignal: abortSignal, fallbackAttempts: i, fallbackReason };
 
   if (target.connectionId) {
     const persistedSkip = await resolvePersistedConnectionCooldownSkipReason(

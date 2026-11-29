@@ -413,6 +413,7 @@ import {
 } from "../services/contextManager.ts";
 import {
   clientAllowsOutputClamp,
+  fallbackHeaders,
   isStrictCapacityProvider,
   outputClampHeaders,
   outputExceedsCapacityMessage,
@@ -536,6 +537,7 @@ async function handleChatCoreInner({
   // the model-bound `body` itself is never touched.
   videoBridgeLog = undefined,
   fallbackAttempts = undefined,
+  fallbackReason = null, // why the previous combo leg did not serve (X-OmniRoute-Fallback-Reason)
   forcedConnectionId = null, // #14116: caller's pinned/requested connection, vs credentials.connectionId below
   previousResponseResumed = undefined, // rehydrated-continuation flag from chat.ts; noted below, no semantics.
 }) {
@@ -5887,6 +5889,10 @@ async function handleChatCoreInner({
         fallbackAttempts,
       });
       Object.assign(responseHeaders, outputClampHeaders(outputClamp));
+      Object.assign(
+        responseHeaders,
+        fallbackHeaders(fallbackAttempts, fallbackReason, comboName || requestedModel, provider, model)
+      );
       // #6426: align response body `model` with the `X-OmniRoute-Model` header
       // (both must be the resolved backend model). Some upstreams (notably legacy
       // /v1/completions text-completion path) return a body `model` field that
@@ -6167,6 +6173,10 @@ async function handleChatCoreInner({
     selectedConnectionId: credentials?.connectionId ?? null,
   });
   Object.assign(responseHeaders, outputClampHeaders(outputClamp));
+  Object.assign(
+    responseHeaders,
+    fallbackHeaders(fallbackAttempts, fallbackReason, comboName || requestedModel, provider, model)
+  );
 
   // The streaming headers (turn-state included, when present) are committed to
   // the client from here on — record which connection minted the blob so a

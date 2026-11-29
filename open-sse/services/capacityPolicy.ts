@@ -81,3 +81,25 @@ export function outputExceedsCapacityMessage(
     `X-OmniRoute-Allow-Output-Clamp: true to accept a reduced limit (reported in X-OmniRoute-Effective-Max-Tokens).`
   );
 }
+
+/**
+ * Fallback contract headers: set when a combo leg other than the first served the request (an earlier leg failed
+ * or was skipped). The combo loop only falls through before a response is committed to the client, so a partially
+ * streamed reply is never restarted elsewhere; these headers make the substitution visible.
+ */
+export function fallbackHeaders(
+  fallbackAttempts: number | null | undefined,
+  fallbackReason: string | null | undefined,
+  requestedModel: string | null | undefined,
+  provider: string | null | undefined,
+  model: string | null | undefined
+): Record<string, string> {
+  if (!fallbackAttempts || fallbackAttempts < 1) return {};
+  const clean = (v: string) => v.replace(/[^\x20-\x7e]/g, "?");
+  return {
+    [OMNIROUTE_RESPONSE_HEADERS.fallback]: "true",
+    [OMNIROUTE_RESPONSE_HEADERS.requestedModel]: clean(requestedModel || "unknown"),
+    [OMNIROUTE_RESPONSE_HEADERS.servedModel]: clean(provider && model ? `${provider}/${model}` : model || "unknown"),
+    [OMNIROUTE_RESPONSE_HEADERS.fallbackReason]: clean(fallbackReason || "unknown"),
+  };
+}
