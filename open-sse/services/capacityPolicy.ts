@@ -1,0 +1,83 @@
+/**
+ * Strict capacity policy for self-hosted providers whose context window and output room are real resources
+ * (Inkling on a single GPU). For a strict provider:
+ *   - an unknown context window (only the generic 128000 catch-all resolved) makes the model unavailable for
+ *     capacity-aware routing: the request is refused with `context_window_unknown` instead of being sized
+ *     against a guessed window;
+ *   - an explicit output limit (max_tokens / max_completion_tokens / max_output_tokens) is never reduced
+ *     silently: the request is refused with `output_exceeds_capacity`, unless the client sent
+ *     `X-OmniRoute-Allow-Output-Clamp: true`, in which case the reduction is reported in the
+ *     X-OmniRoute-Requested-Max-Tokens / -Effective-Max-Tokens / -Output-Clamped response headers.
+ * Other providers keep their existing behaviour. OMNIROUTE_STRICT_CAPACITY_PROVIDERS (comma list) replaces the
+ * default set; an empty value turns the policy off.
+ */
+import { OMNIROUTE_RESPONSE_HEADERS } from "@/shared/constants/headers";
+
+export const DEFAULT_STRICT_CAPACITY_PROVIDERS: readonly string[] = ["inkling"];
+export const OUTPUT_CLAMP_PERMISSION_HEADER = "x-omniroute-allow-output-clamp";
+
+export function strictCapacityProviders(env: string | undefined = process.env.OMNIROUTE_STRICT_CAPACITY_PROVIDERS): Set<string> {
+  if (env === undefined) return new Set(DEFAULT_STRICT_CAPACITY_PROVIDERS);
+  return new Set(
+    env
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+export function isStrictCapacityProvider(provider: string | null | undefined, env?: string): boolean {
+  if (!provider) return false;
+  return strictCapacityProviders(env === undefined ? process.env.OMNIROUTE_STRICT_CAPACITY_PROVIDERS : env).has(
+    provider.toLowerCase()
+  );
+}
+
+type HeaderSource = Headers | Record<string, unknown> | null | undefined;
+
+function readHeader(headers: HeaderSource, name: string): string | null {
+  if (!headers) return null;
+  if (typeof (headers as Headers).get === "function") return (headers as Headers).get(name);
+  const rec = headers as Record<string, unknown>;
+  const key = Object.keys(rec).find((k) => k.toLowerCase() === name);
+  const value = key === undefined ? undefined : rec[key];
+  if (Array.isArray(value)) return value.length ? String(value[0]) : null;
+  return value == null ? null : String(value);
+}
+
+export function clientAllowsOutputClamp(headers: HeaderSource): boolean {
+  const v = readHeader(headers, OUTPUT_CLAMP_PERMISSION_HEADER);
+  return v != null && ["1", "true", "yes"].includes(v.trim().toLowerCase());
+}
+
+export type OutputClamp = { requested: number; effective: number };
+
+export function outputClampHeaders(clamp: OutputClamp | null | undefined): Record<string, string> {
+  if (!clamp) return {};
+  return {
+    [OMNIROUTE_RESPONSE_HEADERS.requestedMaxTokens]: String(clamp.requested),
+    [OMNIROUTE_RESPONSE_HEADERS.effectiveMaxTokens]: String(clamp.effective),
+    [OMNIROUTE_RESPONSE_HEADERS.outputClamped]: "true",
+  };
+}
+
+export function unknownContextWindowMessage(provider: string, model: string | null | undefined): string {
+  return (
+    `Context window for ${provider}/${model ?? "?"} is not configured, discovered or qualified, so it is not ` +
+    `available for capacity-aware routing. Set a context override for this model, or make the server report its ` +
+    `window (Basalt: /v1/models meta.n_ctx).`
+  );
+}
+
+export function outputExceedsCapacityMessage(
+  provider: string,
+  model: string | null | undefined,
+  requested: number,
+  available: number
+): string {
+  return (
+    `Requested output of ${requested} tokens exceeds the ${available} tokens ${provider}/${model ?? "?"} can serve ` +
+    `for this prompt. Lower max_tokens, route to a model with more room, or send ` +
+    `X-OmniRoute-Allow-Output-Clamp: true to accept a reduced limit (reported in X-OmniRoute-Effective-Max-Tokens).`
+  );
+}

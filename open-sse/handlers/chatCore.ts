@@ -409,7 +409,16 @@ import {
   getTokenLimit,
   getComboTargetTokenLimit,
   resolveComboContextLimit,
+  resolveTokenLimit,
 } from "../services/contextManager.ts";
+import {
+  clientAllowsOutputClamp,
+  isStrictCapacityProvider,
+  outputClampHeaders,
+  outputExceedsCapacityMessage,
+  unknownContextWindowMessage,
+  type OutputClamp,
+} from "../services/capacityPolicy.ts";
 import { resolveBackgroundTaskRedirect } from "./chatCore/backgroundRedirect.ts";
 import type {
   CompressionConfig,
@@ -2344,6 +2353,26 @@ async function handleChatCoreInner({
         }
       );
   const inputTokenCap = inputCapResolution ? toPositiveInteger(inputCapResolution.cap) : null;
+  // Strict capacity providers (capacityPolicy.ts): an unknown window is not guessed, and an explicit output
+  // limit is never reduced without the client's X-OmniRoute-Allow-Output-Clamp.
+  const strictCapacity = isStrictCapacityProvider(provider);
+  if (
+    strictCapacity &&
+    !contextWindowChecksDisabled &&
+    !resolveTokenLimit(provider, effectiveModel).specific
+  ) {
+    const message = unknownContextWindowMessage(provider, effectiveModel);
+    log?.warn?.("CONTEXT", message);
+    trackPendingRequest(model, provider, pendingConnId, false, undefined, pendingRequestId);
+    return createErrorResult(
+      HTTP_STATUS.SERVICE_UNAVAILABLE,
+      message,
+      null,
+      "context_window_unknown",
+      "server_error"
+    );
+  }
+  const allowOutputClamp = strictCapacity && clientAllowsOutputClamp(clientRawRequest?.headers);
   const outputBudget = enforceOutputTokenBudget(
     body as Record<string, unknown>,
     finalEstimatedInputTokens,
@@ -2351,8 +2380,26 @@ async function handleChatCoreInner({
     targetFormat === FORMATS.CLAUDE && sourceFormat !== FORMATS.CLAUDE ? DEFAULT_MAX_TOKENS : 0,
     modelOutputCap,
     inputTokenCap,
-    outputReserveTokens
+    outputReserveTokens,
+    { strict: strictCapacity, allowClamp: allowOutputClamp }
   );
+  if (outputBudget.ok === false && outputBudget.requestedOutputTokens !== undefined) {
+    const message = outputExceedsCapacityMessage(
+      provider,
+      effectiveModel,
+      outputBudget.requestedOutputTokens,
+      outputBudget.availableOutputTokens ?? 0
+    );
+    log?.warn?.("CONTEXT", message);
+    trackPendingRequest(model, provider, pendingConnId, false, undefined, pendingRequestId);
+    return createErrorResult(
+      HTTP_STATUS.BAD_REQUEST,
+      message,
+      null,
+      "output_exceeds_capacity",
+      "invalid_request_error"
+    );
+  }
   if (outputBudget.ok === false) {
     const exceededInputCap = outputBudget.maxInputTokens !== undefined;
     const exceededReserve = outputBudget.outputReserveTokens !== undefined;
@@ -2394,6 +2441,14 @@ async function handleChatCoreInner({
     );
   }
   body = outputBudget.body;
+  const outputClamp: OutputClamp | null = outputBudget.clamp ?? null;
+  if (outputClamp) {
+    log?.info?.(
+      "CONTEXT",
+      `Output limit clamped with client permission for ${provider}/${effectiveModel}: ` +
+        `requested ${outputClamp.requested}, effective ${outputClamp.effective}`
+    );
+  }
 
   let translatedBody = body;
 
@@ -5820,7 +5875,7 @@ async function handleChatCoreInner({
         providerResponse: responseBody,
         clientResponse: translatedResponse,
       });
-      const responseHeaders = buildNonStreamingResponseHeaders({
+      const responseHeaders: Record<string, string> = buildNonStreamingResponseHeaders({
         provider,
         model,
         startTime,
@@ -5831,6 +5886,7 @@ async function handleChatCoreInner({
         comboStrategy,
         fallbackAttempts,
       });
+      Object.assign(responseHeaders, outputClampHeaders(outputClamp));
       // #6426: align response body `model` with the `X-OmniRoute-Model` header
       // (both must be the resolved backend model). Some upstreams (notably legacy
       // /v1/completions text-completion path) return a body `model` field that
@@ -6110,6 +6166,7 @@ async function handleChatCoreInner({
     requestedConnectionId: forcedConnectionId || null,
     selectedConnectionId: credentials?.connectionId ?? null,
   });
+  Object.assign(responseHeaders, outputClampHeaders(outputClamp));
 
   // The streaming headers (turn-state included, when present) are committed to
   // the client from here on — record which connection minted the blob so a

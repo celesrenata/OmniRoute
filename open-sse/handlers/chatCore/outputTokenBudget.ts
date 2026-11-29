@@ -12,6 +12,8 @@ export type OutputTokenBudgetResult =
       body: Record<string, unknown>;
       availableOutputTokens: number;
       adjustedFields: string[];
+      /** Strict policy with client permission: the explicit limit that was reduced, and to what. */
+      clamp?: { requested: number; effective: number };
     }
   | {
       ok: false;
@@ -20,7 +22,20 @@ export type OutputTokenBudgetResult =
       maxInputTokens?: number | null;
       /** Set when the rejection came from input > contextLimit − outputReserveTokens. */
       outputReserveTokens?: number;
+      /** Strict policy: an explicit output limit above the room left, refused instead of clamped. */
+      requestedOutputTokens?: number;
+      availableOutputTokens?: number;
     };
+
+/** Strict capacity policy (capacityPolicy.ts): never reduce an explicit output limit unless allowClamp. */
+export type OutputTokenBudgetPolicy = { strict?: boolean; allowClamp?: boolean };
+
+function explicitOutputRequest(body: Record<string, unknown> | null | undefined): number | null {
+  const requested = OUTPUT_TOKEN_FIELDS.map((field) => body?.[field]).filter(
+    (value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0
+  );
+  return requested.length > 0 ? Math.floor(Math.max(...requested)) : null;
+}
 
 /**
  * Output room to reserve in the context window for admission.
@@ -127,7 +142,8 @@ export function enforceOutputTokenBudget(
   defaultOutputTokens = 0,
   maxOutputTokenCap?: number | null,
   maxInputTokenCap?: number | null,
-  outputReserveTokens?: number | null
+  outputReserveTokens?: number | null,
+  policy: OutputTokenBudgetPolicy = {}
 ): OutputTokenBudgetResult {
   const normalizedInputTokens = Math.max(0, Math.ceil(estimatedInputTokens));
   const normalizedContextLimit = Math.max(1, Math.floor(contextLimit));
@@ -156,7 +172,13 @@ export function enforceOutputTokenBudget(
     typeof outputReserveTokens === "number" && Number.isFinite(outputReserveTokens)
       ? Math.max(0, Math.floor(outputReserveTokens))
       : 0;
-  if (normalizedReserve > 0 && normalizedInputTokens > normalizedContextLimit - normalizedReserve) {
+  const strictRequested = policy.strict ? explicitOutputRequest(body) : null;
+  const skipReserveForClamp = policy.strict === true && policy.allowClamp === true && strictRequested !== null;
+  if (
+    !skipReserveForClamp &&
+    normalizedReserve > 0 &&
+    normalizedInputTokens > normalizedContextLimit - normalizedReserve
+  ) {
     return {
       ok: false,
       estimatedInputTokens: normalizedInputTokens,
@@ -206,6 +228,25 @@ export function enforceOutputTokenBudget(
       ok: false,
       estimatedInputTokens: normalizedInputTokens,
       contextLimit: normalizedContextLimit,
+    };
+  }
+
+  if (strictRequested !== null && strictRequested > effectiveCap) {
+    if (!policy.allowClamp) {
+      return {
+        ok: false,
+        estimatedInputTokens: normalizedInputTokens,
+        contextLimit: normalizedContextLimit,
+        requestedOutputTokens: strictRequested,
+        availableOutputTokens: effectiveCap,
+      };
+    }
+    const clamped = adjustOutputTokenFields(body, effectiveCap);
+    return {
+      ok: true,
+      ...clamped,
+      availableOutputTokens,
+      clamp: { requested: strictRequested, effective: effectiveCap },
     };
   }
 
