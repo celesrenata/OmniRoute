@@ -1181,6 +1181,7 @@ async function handleChatImplementation(
           effectiveComboStrategy?: string | null;
           modelAbortSignal?: AbortSignal | null;
           fallbackAttempts?: number;
+          fallbackReason?: string | null;
         }
       ) =>
         handleSingleModelChat(
@@ -1229,6 +1230,7 @@ async function handleChatImplementation(
             // log id 1784418258231-14961a.
             modelAbortSignal: target?.modelAbortSignal ?? null,
             fallbackAttempts: target?.fallbackAttempts,
+            fallbackReason: target?.fallbackReason ?? null,
             // Requirement 17.3: the admission/lane wait is per-request (the
             // parent held one admission lease), so every combo target records
             // the same seed; the per-target gate/rate-limit waits accumulate on
@@ -1482,6 +1484,7 @@ async function handleSingleModelChat(
      */
     modelAbortSignal?: AbortSignal | null;
     fallbackAttempts?: number;
+    fallbackReason?: string | null;
     /**
      * Requirement 17.3: admission/lane hold this request waited through before
      * dispatch (from the admission context's acquire). Seeded onto the proxy
@@ -1565,6 +1568,7 @@ async function handleSingleModelChat(
             // #7360 follow-up — see the primary handleSingleModel closure above.
             modelAbortSignal: target?.modelAbortSignal ?? null,
             fallbackAttempts: target?.fallbackAttempts,
+            fallbackReason: target?.fallbackReason ?? null,
           },
           resolvedTarget?.effectiveComboStrategy ?? redirectCombo.strategy ?? "priority",
           false
@@ -2101,6 +2105,7 @@ async function handleSingleModelChat(
             videoBridgeLog: runtimeOptions.videoBridgeLog,
             previousResponseResumed: runtimeOptions.previousResponseResumed,
             fallbackAttempts: runtimeOptions.fallbackAttempts,
+            fallbackReason: runtimeOptions.fallbackReason ?? null,
             forcedConnectionId: hasForcedConnection ? forcedConnectionId : null, // #14116
           },
           runtimeOptions

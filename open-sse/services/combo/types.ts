@@ -66,8 +66,10 @@ export type SingleModelTarget =
       modelPinned?: boolean;
       /** Prior combo legs already attempted before this dispatch (#12339). */
       fallbackAttempts?: number;
+      /** Why the previous leg did not serve the request (ComboOutcomeKind or "skipped"); null on the first leg. */
+      fallbackReason?: string | null;
     })
-  | { modelAbortSignal: AbortSignal; fallbackAttempts?: number };
+  | { modelAbortSignal: AbortSignal; fallbackAttempts?: number; fallbackReason?: string | null };
 
 export type HandleSingleModel = (
   body: Record<string, unknown>,

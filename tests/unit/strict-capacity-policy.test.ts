@@ -91,3 +91,16 @@ test("clamp headers carry requested, effective and the flag; none without a clam
   });
   assert.deepEqual(outputClampHeaders(null), {});
 });
+
+test("fallback headers: none on the first leg; requested, served and reason on a later leg", async () => {
+  const { fallbackHeaders } = await import("../../open-sse/services/capacityPolicy.ts");
+  assert.deepEqual(fallbackHeaders(0, null, "local/code", "inkling", "inkling-2-mini"), {});
+  assert.deepEqual(fallbackHeaders(undefined, null, "local/code", "inkling", "inkling-2-mini"), {});
+  assert.deepEqual(fallbackHeaders(1, "provider", "local/code", "vllm", "qwen3.8-27b-nvfp4"), {
+    "X-OmniRoute-Fallback": "true",
+    "X-OmniRoute-Requested-Model": "local/code",
+    "X-OmniRoute-Served-Model": "vllm/qwen3.8-27b-nvfp4",
+    "X-OmniRoute-Fallback-Reason": "provider",
+  });
+  assert.equal(fallbackHeaders(2, null, null, null, "m")["X-OmniRoute-Fallback-Reason"], "unknown");
+});
