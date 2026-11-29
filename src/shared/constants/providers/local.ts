@@ -73,6 +73,25 @@ export const LOCAL_PROVIDERS = {
     localDefault: "http://localhost:8000/v1",
     passthroughModels: true,
   },
+  // Inkling 2 Mini (Basalt server). Loopback only; the port is not decided, so
+  // localDefault is a placeholder that the connection's baseUrl must replace.
+  // The window is NOT declared here: it comes from the engine's own /v1/models
+  // `meta.n_ctx` (modelDiscovery.ts) or an operator context override, so a 1M
+  // native context is never advertised for a deployment that was not started with it.
+  inkling: {
+    id: "inkling",
+    serviceKinds: ["llm"],
+    alias: "inkling",
+    name: "Inkling 2 Mini",
+    icon: "memory",
+    color: "#B45309",
+    textIcon: "IK",
+    website: "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    authHint:
+      "API key optional. Set the connection base URL to the Inkling (Basalt) OpenAI-compatible endpoint, for example http://127.0.0.1:<port>/v1. The port is not decided yet; the default below is a placeholder.",
+    localDefault: "http://127.0.0.1:18080/v1",
+    passthroughModels: true,
+  },
   lemonade: {
     id: "lemonade",
     serviceKinds: ["llm", "embedding"],

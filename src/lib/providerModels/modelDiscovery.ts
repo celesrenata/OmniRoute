@@ -615,6 +615,9 @@ export function normalizeDiscoveredModels(
     // window as `max_model_len`, the value the engine was actually started with.
     // Without it a vLLM model syncs with no window at all and the resolver hands
     // out the 128K default, understating a 250K deployment by half. #12858
+    // Basalt (Inkling) and llama.cpp-style servers report the loaded window as
+    // `meta.n_ctx`. Only `n_ctx` is read: `meta.n_ctx_train` is the training
+    // window, not what the engine was started with, and must never be advertised.
     // Anthropic Models API reports the window as `max_input_tokens` and the output
     // cap as `max_tokens`. #14159 briefly treated `max_tokens` as a window candidate;
     // that mapped Claude Opus 5 to 128K instead of 1M. Do not put `max_tokens` here.
@@ -624,6 +627,7 @@ export function normalizeDiscoveredModels(
       record.contextWindow,
       record.max_model_len,
       record.maxModelLen,
+      asRecord(record.meta).n_ctx,
       record.max_context_window,
       record.max_input_tokens,
       record.maxInputTokens,
