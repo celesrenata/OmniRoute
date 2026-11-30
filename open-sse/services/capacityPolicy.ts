@@ -15,6 +15,21 @@ import { OMNIROUTE_RESPONSE_HEADERS } from "@/shared/constants/headers";
 
 export const DEFAULT_STRICT_CAPACITY_PROVIDERS: readonly string[] = ["inkling"];
 export const OUTPUT_CLAMP_PERMISSION_HEADER = "x-omniroute-allow-output-clamp";
+/**
+ * Tokens a permitted clamp leaves unused below the estimated room. The input count here is an estimate
+ * (the chat template's own tokens are not in it) and a strict engine refuses prompt + max_tokens above its
+ * window instead of truncating, so a clamp to the exact estimated room is refused upstream. The margin is
+ * max(OMNIROUTE_STRICT_CLAMP_MARGIN_TOKENS (default 1024), 10% of the estimated input).
+ */
+export function strictClampMarginTokens(
+  estimatedInputTokens: number,
+  env: string | undefined = process.env.OMNIROUTE_STRICT_CLAMP_MARGIN_TOKENS
+): number {
+  const parsed = env === undefined ? NaN : Number.parseInt(env, 10);
+  const floor = Number.isFinite(parsed) && parsed >= 0 ? parsed : 1024;
+  const input = Number.isFinite(estimatedInputTokens) && estimatedInputTokens > 0 ? estimatedInputTokens : 0;
+  return Math.max(floor, Math.ceil(input * 0.1));
+}
 
 export function strictCapacityProviders(env: string | undefined = process.env.OMNIROUTE_STRICT_CAPACITY_PROVIDERS): Set<string> {
   if (env === undefined) return new Set(DEFAULT_STRICT_CAPACITY_PROVIDERS);

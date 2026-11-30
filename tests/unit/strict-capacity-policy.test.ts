@@ -32,8 +32,9 @@ test("strict with client permission clamps and reports requested and effective",
   const r = enforceOutputTokenBudget({ max_tokens: 100_000 }, 100_000, 163_840, 0, null, null, 40_960, STRICT_CLAMP);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.equal(r.body.max_tokens, 63_840);
-  assert.deepEqual(r.clamp, { requested: 100_000, effective: 63_840 });
+  // room 63,840 minus the estimate margin max(1024, 10% of 100,000 input) = 10,000
+  assert.equal(r.body.max_tokens, 53_840);
+  assert.deepEqual(r.clamp, { requested: 100_000, effective: 53_840 });
 });
 
 test("strict: a model output cap below the request is also refused without permission", () => {
@@ -103,4 +104,17 @@ test("fallback headers: none on the first leg; requested, served and reason on a
     "X-OmniRoute-Fallback-Reason": "provider",
   });
   assert.equal(fallbackHeaders(2, null, null, null, "m")["X-OmniRoute-Fallback-Reason"], "unknown");
+});
+
+test("strict clamp keeps a margin for the template tokens the estimate leaves out (live 2026-11-29)", () => {
+  // a 10-token estimate against a 163,840 window: the engine counted 17 and refused a clamp to 163,830
+  const r = enforceOutputTokenBudget({ max_tokens: 200_000 }, 10, 163_840, 0, null, null, null, STRICT_CLAMP);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.body.max_tokens, 163_830 - 1024);
+});
+
+test("strict clamp with no room left after the margin is refused, not clamped to nothing", () => {
+  const r = enforceOutputTokenBudget({ max_tokens: 4_000 }, 163_000, 163_840, 0, null, null, null, STRICT_CLAMP);
+  assert.equal(r.ok, false);
 });

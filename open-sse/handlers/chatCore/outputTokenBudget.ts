@@ -1,4 +1,5 @@
 import { getContextOutputReserveTokens } from "./contextEstimateConfig.ts";
+import { strictClampMarginTokens } from "../../services/capacityPolicy.ts";
 
 export const OUTPUT_TOKEN_FIELDS = [
   "max_tokens",
@@ -241,12 +242,23 @@ export function enforceOutputTokenBudget(
         availableOutputTokens: effectiveCap,
       };
     }
-    const clamped = adjustOutputTokenFields(body, effectiveCap);
+    // the input is an estimate: keep a margin so the engine, which counts the template too, accepts the clamp
+    const clampCap = effectiveCap - strictClampMarginTokens(normalizedInputTokens);
+    if (clampCap < 1) {
+      return {
+        ok: false,
+        estimatedInputTokens: normalizedInputTokens,
+        contextLimit: normalizedContextLimit,
+        requestedOutputTokens: strictRequested,
+        availableOutputTokens: effectiveCap,
+      };
+    }
+    const clamped = adjustOutputTokenFields(body, clampCap);
     return {
       ok: true,
       ...clamped,
       availableOutputTokens,
-      clamp: { requested: strictRequested, effective: effectiveCap },
+      clamp: { requested: strictRequested, effective: clampCap },
     };
   }
 
