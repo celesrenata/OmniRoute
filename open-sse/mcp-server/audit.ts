@@ -1,7 +1,13 @@
 /**
- * MCP Audit Logger — Records all MCP tool invocations for security and observability.
+ * MCP Audit Logger — Records MCP tool invocations for security and observability.
  *
- * Logs are written to the `mcp_tool_audit` SQLite table.
+ * Logs are written to the `mcp_tool_audit` SQLite table. Every registered tool
+ * is audited: the canonical `omniroute_*` handlers call `logToolCall()`
+ * directly, and the generic tool-collection loops (memory, skills, catalog,
+ * compression, pool, script vault, …) route through `registerCollectionTool()`
+ * in `server.ts`, which logs on both the success and failure paths. Scope
+ * denials are recorded by `withScopeEnforcement()`.
+ *
  * Input data is hashed (SHA-256) to avoid storing sensitive prompts.
  * Output is truncated to 200 chars for summary.
  */

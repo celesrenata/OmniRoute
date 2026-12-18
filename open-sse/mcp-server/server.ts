@@ -277,6 +277,45 @@ function withScopeEnforcement(
   };
 }
 
+/**
+ * registerCollectionTool — shared registration body for the generic MCP tool
+ * collections (memory, skills, catalog, compression, pool, script vault, …).
+ *
+ * Every module collection previously inlined the same parse → handler →
+ * stringify → catch shape, none of which called `logToolCall()` on the success
+ * path (only `withScopeEnforcement` logged scope denials). This helper closes
+ * that audit gap: each invocation is recorded to `mcp_tool_audit` with duration
+ * + success flag, matching the explicit `omniroute_*` handlers. Input is hashed
+ * and output truncated by `logToolCall`, so no sensitive payload is stored.
+ *
+ * Scope enforcement is composed AROUND this wrapper by the caller (the
+ * collection loops pass the result to `withScopeEnforcement`), so scope-denied
+ * calls are still logged once by `withScopeEnforcement` and successful/denied
+ * handler calls are logged here — no double-logging on the success path.
+ */
+function registerCollectionTool(
+  toolName: string,
+  toolDef: {
+    inputSchema: { parse: (input: unknown) => unknown };
+    handler: (parsedArgs: unknown, extra?: McpToolExtraLike) => Promise<unknown>;
+  },
+  errorMessage: string
+): (args: unknown, extra?: McpToolExtraLike) => Promise<TextToolResult> {
+  return async (args, extra): Promise<TextToolResult> => {
+    const start = Date.now();
+    try {
+      const parsedArgs = toolDef.inputSchema.parse(args ?? {});
+      const result = await toolDef.handler(parsedArgs, extra);
+      await logToolCall(toolName, parsedArgs, result, Date.now() - start, true);
+      return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+    } catch (err) {
+      const msg = toSafeMcpErrorMessage(err, errorMessage);
+      await logToolCall(toolName, args, null, Date.now() - start, false, msg);
+      return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+    }
+  };
+}
+
 // process.uptime() (the source of health.uptime) returns a number, not a string;
 // the shared toString() helper only passes through actual strings, so a naive
 // toString(health.uptime, "unknown") silently discarded every real uptime value.
@@ -820,6 +859,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
     ...obsidianTools.map((t) => t.name),
     ...notionTools.map((t) => t.name),
     ...localCorpusTools.map((t) => t.name),
+    ...scriptVaultTools.map((t) => t.name),
   ]);
 
   server.registerTool(
@@ -1176,17 +1216,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Memory tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Memory tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1203,17 +1233,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Skill tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Skill tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1228,17 +1248,10 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
         // @ts-ignore: dynamic zod access
         inputSchema: toolDef.inputSchema,
       },
-      withScopeEnforcement(toolDef.name, async (args, extra) => {
-        try {
-          const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-          // @ts-expect-error - handler type lost through dynamic Object.values() access
-          const result = await toolDef.handler(parsedArgs, extra);
-          return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-        } catch (err) {
-          const msg = toSafeMcpErrorMessage(err, "Agent skill tool execution failed");
-          return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-        }
-      })
+      withScopeEnforcement(
+        toolDef.name,
+        registerCollectionTool(toolDef.name, toolDef, "Agent skill tool execution failed")
+      )
     );
   });
 
@@ -1256,17 +1269,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-expect-error - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Catalog tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Catalog tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1286,17 +1289,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-expect-error - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Skill discovery tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Skill discovery tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1313,17 +1306,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-expect-error - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "GitHub skill tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "GitHub skill tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1340,17 +1323,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore: handler expected specific object
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Plugin tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Plugin tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1367,17 +1340,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore - handler type lost through dynamic Object.values() access
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Compression tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Compression tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1403,18 +1366,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
         },
         withScopeEnforcement(
           toolDef.name,
-          async (args, extra) => {
-            try {
-              const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-              const result = await toolDef.handler(parsedArgs, extra);
-              return {
-                content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
-              };
-            } catch (err) {
-              const msg = toSafeMcpErrorMessage(err, "Pool tool execution failed");
-              return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-            }
-          },
+          registerCollectionTool(toolDef.name, toolDef, "Pool tool execution failed"),
           toolDef.scopes
         )
       );
@@ -1432,17 +1384,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore: handler expected specific object
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Gamification tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Gamification tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1459,17 +1401,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore: handler expected specific object
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Notion tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Notion tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1486,20 +1418,7 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore: handler expected specific object
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (error) {
-            const msg = toSafeMcpErrorMessage(error, "Local corpus tool execution failed");
-            return {
-              content: [{ type: "text" as const, text: `Error: ${msg}` }],
-              isError: true,
-            };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Local corpus tool execution failed"),
         toolDef.scopes
       )
     );
@@ -1516,17 +1435,28 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
       },
       withScopeEnforcement(
         toolDef.name,
-        async (args, extra) => {
-          try {
-            const parsedArgs = toolDef.inputSchema.parse(args ?? {});
-            // @ts-ignore: handler expected specific object
-            const result = await toolDef.handler(parsedArgs, extra);
-            return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
-          } catch (err) {
-            const msg = toSafeMcpErrorMessage(err, "Obsidian tool execution failed");
-            return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
-          }
-        },
+        registerCollectionTool(toolDef.name, toolDef, "Obsidian tool execution failed"),
+        toolDef.scopes
+      )
+    );
+  });
+
+  // ── Script Vault Tools ────────────────────────
+  // Array-shaped collection (like gamification/notion/obsidian/localCorpus).
+  // These were counted by countUniqueMcpTools() (server.ts TOTAL_MCP_TOOL_COUNT)
+  // but never registered — closing the count-vs-registered gap. Handlers resolve
+  // the caller identity from `extra` internally (resolveScriptVaultOwnerId).
+  scriptVaultTools.forEach((toolDef) => {
+    server.registerTool(
+      toolDef.name,
+      {
+        description: toolDef.description,
+        // @ts-ignore: dynamic zod access
+        inputSchema: toolDef.inputSchema,
+      },
+      withScopeEnforcement(
+        toolDef.name,
+        registerCollectionTool(toolDef.name, toolDef, "Script vault tool execution failed"),
         toolDef.scopes
       )
     );

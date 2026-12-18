@@ -6,9 +6,9 @@ lastUpdated: 2026-09-22
 
 # OmniRoute MCP Server Documentation
 
-> Model Context Protocol server with 123 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, and context source operations.
+> Model Context Protocol server with 126 tools across routing, cache, compression, memory, skills, proxy, pool, Radar, and context source operations.
 >
-> Source of truth: `open-sse/mcp-server/server.ts` computes **123 unique tools** with `countUniqueMcpTools()`: 45 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, `omniroute_radar_catalog`, `omniroute_tool_search`, and `omniroute_pick_fastest_model`), plus memory (3), skills (4), agent skills (3), catalog (4), skill discovery (4), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), script vault (5), and compression/CCR/RTK definitions (13; overlapping names are de-duplicated).
+> Source of truth: `open-sse/mcp-server/server.ts` computes **126 unique tools** with `countUniqueMcpTools()`: 45 canonical definitions (including the six CCR lifecycle tools, the agent-skills trio, `omniroute_radar_catalog`, `omniroute_tool_search`, and `omniroute_pick_fastest_model`), plus memory (3), skills (4), agent skills (3), catalog (4), skill discovery (7), GitHub skills (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), script vault (5), and compression/CCR/RTK definitions (13; the naive per-collection sum is 140, and overlapping names across collections are de-duplicated down to 126).
 
 ## Installation
 
@@ -260,7 +260,7 @@ See [AGENT-SKILLS.md](./AGENT-SKILLS.md) for the full catalog and how external a
 
 ## Related Frameworks (v3.8.0)
 
-The MCP tool inventory above (123 unique tools, computed by `countUniqueMcpTools()`) is intentionally
+The MCP tool inventory above (126 unique tools, computed by `countUniqueMcpTools()`) is intentionally
 scoped to runtime routing/cache/compression/memory/skills/proxy/context-source operations. Two adjacent
 frameworks ship alongside the MCP server in v3.8.0 and are documented separately:
 
@@ -520,7 +520,7 @@ MCP tool, prompt, and resource registries can compress descriptions at registrat
 
 Description compression shrinks each tool's metadata; **tool-cardinality reduction** goes one step further by reducing _how many_ tools are announced at all. Advertising fewer tools in the `tools/list` manifest cuts the per-request token cost the client's model pays for the tool catalog ("layer 5" compression). The implementation is a pure, stateless filter in `open-sse/mcp-server/toolCardinality.ts` (`reduceToolManifest`), wired into the registration loop in `createMcpServer()` (`open-sse/mcp-server/server.ts`).
 
-**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 123 tools are announced unchanged.
+**Opt-in, off by default.** The filter only runs when at least one of two environment variables is set; with neither set, all 126 tools are announced unchanged.
 
 | Variable         | Mode                                                                                    |
 | :--------------- | :-------------------------------------------------------------------------------------- |
@@ -573,15 +573,16 @@ Tool calls are logged to the SQLite `mcp_tool_audit` table by `open-sse/mcp-serv
 - API key id (resolved caller), timestamp
 - Scope denials are logged as `scope_denied:<reason>` with the missing scope list (from `withScopeEnforcement`)
 
-> **Coverage caveat (measured 2026-12-17):** explicit `logToolCall()` calls cover ~40 of
-> the 123 registered tools (the canonical `MCP_TOOLS` set plus the compression/CCR/RTK,
-> `pick_fastest_model`, and `radar_catalog` handlers). The module collections registered
-> through the generic `withScopeEnforcement` wrapper in `server.ts` — memory (3), skills (4),
-> agent skills (3), catalog (4), skill discovery (4), GitHub skills (3), pool (6),
-> gamification (8), plugins (8), Notion (6), Obsidian (22), local corpus (3), script vault (5)
-> — plus `omniroute_tool_search` do NOT call `logToolCall` on the success path; only
-> scope denials are recorded for them. Treat the audit table as complete for the canonical
-> tool set, not for every registered tool.
+> **Coverage (measured 2026-12-17):** every registered tool is audited. The
+> canonical `MCP_TOOLS` set plus the compression/CCR/RTK, `pick_fastest_model`,
+> and `radar_catalog` handlers call `logToolCall()` directly. The module
+> collections registered through the generic loops in `server.ts` — memory (3),
+> skills (4), agent skills (3), catalog (4), skill discovery (7), GitHub skills
+> (3), pool (6), gamification (8), plugins (8), Notion (6), Obsidian (22), local
+> corpus (3), script vault (5) — route through the shared `registerCollectionTool()`
+> helper, which logs on both the success and failure paths. Scope denials are
+> recorded by `withScopeEnforcement()` for every tool. `omniroute_tool_search`
+> (`toolSearch/register.ts`) audits its own success + failure paths.
 
 Use the dashboard or the `/api/mcp/audit` and `/api/mcp/audit/stats` REST endpoints to inspect recent calls.
 
