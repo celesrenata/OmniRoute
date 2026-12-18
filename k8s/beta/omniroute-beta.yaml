@@ -66,7 +66,7 @@ spec:
               mountPath: /app/data
       containers:
         - name: omniroute-beta
-          image: registry.celestium.life/library/omniroute:3.8.52-beta-b44ef33c1
+          image: registry.celestium.life/library/omniroute:3.8.52-beta-d357d3b91
           imagePullPolicy: Always
           command:
             - node
