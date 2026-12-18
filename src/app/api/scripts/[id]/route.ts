@@ -9,7 +9,7 @@ import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
 import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error";
 import { ScriptVaultManager } from "@/lib/scripts/scriptVault";
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   // Check if this is a local-only endpoint
   if (isLocalOnlyPath(new URL(request.url).pathname, "GET")) {
     const authError = await requireManagementAuth(request);
@@ -17,7 +17,9 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 
   try {
-    const script = await ScriptVaultManager.getScriptById(params.id);
+    // Next 16: dynamic-route params are a Promise and must be awaited.
+    const { id } = await params;
+    const script = await ScriptVaultManager.getScriptById(id);
 
     if (!script) {
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
@@ -32,7 +34,7 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   // Check if this is a local-only endpoint
   if (isLocalOnlyPath(new URL(request.url).pathname, "PUT")) {
     const authError = await requireManagementAuth(request);
@@ -42,7 +44,9 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   try {
     const updates = await request.json();
 
-    const updatedScript = await ScriptVaultManager.updateScript(params.id, updates);
+    // Next 16: dynamic-route params are a Promise and must be awaited.
+    const { id } = await params;
+    const updatedScript = await ScriptVaultManager.updateScript(id, updates);
 
     if (!updatedScript) {
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
@@ -57,7 +61,7 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   // Check if this is a local-only endpoint
   if (isLocalOnlyPath(new URL(request.url).pathname, "DELETE")) {
     const authError = await requireManagementAuth(request);
@@ -65,7 +69,9 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
   }
 
   try {
-    const deleted = await ScriptVaultManager.deleteScript(params.id);
+    // Next 16: dynamic-route params are a Promise and must be awaited.
+    const { id } = await params;
+    const deleted = await ScriptVaultManager.deleteScript(id);
 
     if (!deleted) {
       return NextResponse.json({ error: "Script not found" }, { status: 404 });
