@@ -19,8 +19,8 @@ import { getProviderDisplayLabel } from "@/shared/utils/providerDisplayLabel";
 import { useIsElectron, useOpenExternal } from "@/shared/hooks/useElectron";
 import { HomeProviderTopologySection } from "./HomeProviderTopologySection";
 import { shouldShowProviderTopologyOnHome } from "./homeAppearance";
-import ManualUpdateCommand from "./ManualUpdateCommand";
 import HomeRecentRequests from "../home/HomeRecentRequests";
+import { withProviderNodeEntries, type TopologyNodeRow } from "../home/topologyUtils";
 
 type UpdateStep = {
   step: string;
@@ -35,7 +35,6 @@ type VersionInfo = {
   channel: string;
   autoUpdateSupported: boolean;
   autoUpdateError?: string | null;
-  manualUpdateCommand?: string | null;
 };
 
 type HomePageClientProps = {
@@ -133,9 +132,7 @@ export default function HomePageClient({ machineId }: HomePageClientProps) {
   const [selectedProvider, setSelectedProvider] = useState(null);
   const [providerMetrics, setProviderMetrics] = useState<Record<string, ProviderMetricSummary>>({});
   const [providerTopology, setProviderTopology] = useState({ lastProvider: "", errorProvider: "" });
-  const [providerNodes, setProviderNodes] = useState<
-    Array<{ id?: string; prefix?: string; name?: string }>
-  >([]);
+  const [providerNodes, setProviderNodes] = useState<TopologyNodeRow[]>([]);
 
   // The live in-flight request feed for the Provider Topology pulse animation is owned by
   // <HomeProviderTopologySection>, which subscribes to it (gated by the `enabled` prop)
@@ -521,7 +518,7 @@ export default function HomePageClient({ machineId }: HomePageClientProps) {
     providerConnections.forEach((conn) => addProvider(conn.provider));
     Object.keys(providerMetrics).forEach((provider) => addProvider(provider));
 
-    return Array.from(byProvider.values());
+    return withProviderNodeEntries(Array.from(byProvider.values()), providerNodes);
   }, [providerStats, providerMetrics, providerNodes, providerConnections]);
 
   const { lastProvider, errorProvider } = providerTopology;
@@ -571,8 +568,7 @@ export default function HomePageClient({ machineId }: HomePageClientProps) {
 
       setUpdateSteps(initialSteps);
 
-      // Docker rebuilds and host-side image pulls (docker-trigger) take longer than npm.
-      const maxAttempts = channel.startsWith("docker") ? 72 : 36;
+      const maxAttempts = channel === "docker-compose" ? 72 : 36;
 
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         await wait(5000);
@@ -950,11 +946,6 @@ export default function HomePageClient({ machineId }: HomePageClientProps) {
                       versionInfo.autoUpdateError || t("manualUpdateRequired")
                     )}
                   </p>
-                  {!isElectron &&
-                    !versionInfo.autoUpdateSupported &&
-                    versionInfo.manualUpdateCommand && (
-                      <ManualUpdateCommand command={versionInfo.manualUpdateCommand} />
-                    )}
                 </div>
               </div>
 
@@ -1151,6 +1142,8 @@ export default function HomePageClient({ machineId }: HomePageClientProps) {
             providers={topologyProviders}
             lastProvider={lastProvider}
             errorProvider={errorProvider}
+            connections={providerConnections}
+            providerNodes={providerNodes as unknown as Array<Record<string, unknown>>}
             enabled={showProviderTopologyOnHome}
           />
           <HomeRecentRequests enabled={showProviderTopologyOnHome} />
