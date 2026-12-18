@@ -358,6 +358,14 @@ export const LOCAL_ONLY_API_GET_EXEMPTIONS: ReadonlySet<string> = new Set([
   // 403s the timeline MCP poll forever (#13941).
   "/api/mcp/audit",
   "/api/mcp/audit/stats",
+  // GET /api/plugins is a pure SELECT over the plugins table (listPlugins)
+  // plus the compiled-in built-in extensions list — no spawn, no mutation.
+  // Every other method under /api/plugins (install/scan/activate/
+  // deactivate/uninstall/config) spawns child processes and stays
+  // local-only via the prefix entry. Exact match only: sub-paths are never
+  // exempt. Without this a tunnel/ingress-served dashboard 403s the plugin
+  // list and renders the false empty state.
+  "/api/plugins",
 ]);
 
 /** Safe HTTP methods that can be exempted for read-only paths. */

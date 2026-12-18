@@ -12412,7 +12412,12 @@
     "verified": "Verified",
     "install": "Install",
     "installedFromMarketplace": "Plugin {name} installed!",
-    "hooks": "Hooks"
+    "hooks": "Hooks",
+    "builtinBadge": "Built-in",
+    "builtinNote": "Compiled into OmniRoute — no runtime actions",
+    "manage": "Manage",
+    "loadFailed": "Failed to load plugins (HTTP {status})",
+    "loadFailedTitle": "Plugin list unavailable"
   },
   "quotaPlans": {
     "title": "Plans & Quotas",

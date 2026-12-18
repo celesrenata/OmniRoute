@@ -4,6 +4,7 @@ import { buildErrorBody } from "@omniroute/open-sse/utils/error";
 import { listPlugins } from "@/lib/db/plugins";
 import { pluginManager } from "@/lib/plugins/manager";
 import { requireManagementAuth } from "@/lib/api/requireManagementAuth";
+import { BUILTIN_EXTENSIONS, toBuiltinPluginView } from "@/lib/plugins/builtinExtensions";
 import { z } from "zod";
 
 export async function OPTIONS() {
@@ -12,6 +13,11 @@ export async function OPTIONS() {
 
 /**
  * GET /api/plugins — List all installed plugins
+ *
+ * Merges the compiled-in (built-in) extensions — the fork's Atomic topology
+ * renderer and Skill Hub, which are source-vendored rather than runtime
+ * child-process plugins — so the dashboard gives an honest inventory.
+ * Built-in entries carry `builtin: true` so the UI can render them read-only.
  */
 const StatusSchema = z.enum(["installed", "active", "inactive", "error"]).optional();
 
@@ -29,7 +35,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const plugins = listPlugins(statusResult.data || undefined);
-    return NextResponse.json({ plugins: plugins.map(formatPlugin) }, { headers: CORS_HEADERS });
+    const runtimePlugins = plugins.map(formatPlugin);
+    // Built-in extensions are always "active" — only surface them when the
+    // caller did not filter to a narrower runtime status.
+    const builtinViews =
+      !statusResult.data || statusResult.data === "active"
+        ? BUILTIN_EXTENSIONS.map(toBuiltinPluginView)
+        : [];
+    return NextResponse.json(
+      { plugins: [...builtinViews, ...runtimePlugins] },
+      { headers: CORS_HEADERS }
+    );
   } catch (err: unknown) {
     console.error("[plugins] Failed to list plugins:", err);
     return NextResponse.json(buildErrorBody(500, "Failed to list plugins"), {
@@ -55,10 +71,14 @@ export async function POST(request: NextRequest) {
     );
   }
   const schema = z.object({
-    path: z.string().min(1).regex(/^\/[^]*$/, "Path must be absolute").refine(
-      (p) => !p.includes("\0") && !p.includes(".."),
-      "Path must not contain traversal patterns or null bytes"
-    ),
+    path: z
+      .string()
+      .min(1)
+      .regex(/^\/[^]*$/, "Path must be absolute")
+      .refine(
+        (p) => !p.includes("\0") && !p.includes(".."),
+        "Path must not contain traversal patterns or null bytes"
+      ),
   });
 
   const parsed = schema.safeParse(body);
