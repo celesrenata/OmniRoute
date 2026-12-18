@@ -44,9 +44,9 @@ const OMNI_PROXY_ITEMS: readonly SidebarItemDefinition[] = [
     id: "model-catalog",
     href: "/dashboard/models",
     i18nKey: "modelCatalog",
-    labelFallback: "Models & Combos",
+    labelFallback: "Model catalog",
     subtitleKey: "modelCatalogSubtitle",
-    subtitleFallback: "Browse models and combos across providers",
+    subtitleFallback: "Browse models across providers",
     icon: "view_list",
   },
   {
@@ -472,13 +472,6 @@ const SYSTEM_GROUP: SidebarItemGroup = {
       subtitleKey: "resilienceConnectionsSubtitle",
       icon: "shield",
     },
-    {
-      id: "resilience-cooldowns",
-      href: "/dashboard/resilience/cooldowns",
-      i18nKey: "resilienceCooldowns",
-      subtitleKey: "resilienceCooldownsSubtitle",
-      icon: "timer_off",
-    },
   ],
 };
 
@@ -620,6 +613,14 @@ const AGENTIC_FEATURES_ITEMS: readonly SidebarSectionChild[] = [
     i18nKey: "omniSkills",
     subtitleKey: "omniSkillsSubtitle",
     icon: "auto_fix_high",
+  },
+  {
+    id: "skill-hub",
+    href: "/dashboard/skill-hub",
+    i18nKey: "skillHub",
+    labelFallback: "Skill Hub",
+    subtitleFallback: "Discover, inspect and run the skill catalog",
+    icon: "category",
   },
   MCP_ITEM,
   {

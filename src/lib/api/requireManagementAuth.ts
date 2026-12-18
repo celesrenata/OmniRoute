@@ -9,8 +9,12 @@ import { AUTHZ_HEADER_AUTH_KIND, AUTHZ_HEADER_AUTH_LABEL } from "@/server/authz/
 import {
   MANAGE_SCOPE,
   MCP_CONNECT_SCOPE,
+  SKILLS_READ_SCOPE,
+  SKILLS_WRITE_SCOPE,
   hasManageScope as hasManageScopeShared,
   hasMcpConnectOrManageScope,
+  hasSkillsHubScope,
+  type SkillsHubLevel,
 } from "@/shared/constants/managementScopes";
 
 export { MANAGE_SCOPE };
@@ -35,6 +39,12 @@ interface RequireManagementAuthOptions {
    * this — every other management route stays manage/admin-only.
    */
   acceptMcpConnectScope?: boolean;
+  /**
+   * Accept the narrow Skill Hub scopes in the API-key branch: `read:catalog`
+   * for "read", `write:skills` for "write" (manage/admin always pass). Only the
+   * allowlisted Skill Hub routes (see `resolveSkillsHubRouteLevel`) may set this.
+   */
+  acceptSkillsScope?: SkillsHubLevel;
 }
 
 function invalidManagementTokenResponse(options: RequireManagementAuthOptions): Response {
@@ -142,7 +152,9 @@ export async function requireManagementAuth(
       meta &&
       (options.acceptMcpConnectScope
         ? hasMcpConnectOrManageScope(meta.scopes)
-        : hasManageScope(meta.scopes))
+        : options.acceptSkillsScope
+          ? hasSkillsHubScope(meta.scopes, options.acceptSkillsScope)
+          : hasManageScope(meta.scopes))
     ) {
       return null;
     }
@@ -151,7 +163,9 @@ export async function requireManagementAuth(
       status: 403,
       message: options.acceptMcpConnectScope
         ? `API key lacks '${MCP_CONNECT_SCOPE}' (or 'manage') scope. Enable it in the API Keys dashboard.`
-        : "API key lacks 'manage' scope. Enable it in the API Keys dashboard.",
+        : options.acceptSkillsScope
+          ? `API key lacks '${options.acceptSkillsScope === "read" ? SKILLS_READ_SCOPE : SKILLS_WRITE_SCOPE}' (or 'manage') scope. Enable it in the API Keys dashboard.`
+          : "API key lacks 'manage' scope. Enable it in the API Keys dashboard.",
       type: "invalid_request",
     });
   }
@@ -161,18 +175,4 @@ export async function requireManagementAuth(
     message: "Authentication required",
     type: "invalid_request",
   });
-}
-
-/**
- * A key holding a management scope (`manage` / `admin`) is accepted by the always-protected tier,
- * so creating one, granting the scope, or handing out its secret (regenerate / reveal) needs a
- * real credential even with login disabled — otherwise an anonymous caller mints its way past
- * that tier. Inference-only keys keep the open-mode behaviour (`null` here).
- */
-export async function requireCredentialForManagementScopedKey(
-  request: Request,
-  scopes: readonly string[] | null | undefined
-): Promise<Response | null> {
-  if (!hasManageScopeShared(scopes ?? [])) return null;
-  return requireManagementAuth(request, { alwaysRequireAuth: true });
 }

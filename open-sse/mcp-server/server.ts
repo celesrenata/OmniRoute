@@ -89,6 +89,8 @@ import { toRecord } from "./coercions.ts";
 import { memoryTools } from "./tools/memoryTools.ts";
 import { skillTools } from "./tools/skillTools.ts";
 import { agentSkillTools } from "./tools/agentSkillTools.ts";
+import { catalogTools } from "./tools/catalogTools.ts";
+import { skillDiscoveryTools } from "./tools/skillDiscoveryTools.ts";
 import { githubSkillTools } from "./tools/githubSkillTools.ts";
 import { skillRegistry } from "../../src/lib/skills/registry.ts";
 import { skillExecutor } from "../../src/lib/skills/executor.ts";
@@ -99,6 +101,7 @@ import { gamificationTools } from "./tools/gamificationTools.ts";
 import { notionTools } from "./tools/notionTools.ts";
 import { obsidianTools } from "./tools/obsidianTools.ts";
 import { localCorpusTools } from "./tools/localCorpusTools.ts";
+import { scriptVaultTools } from "./tools/scriptVaultTools.ts";
 import { compressMcpRegistryMetadata } from "./descriptionCompressor.ts";
 import { reduceToolManifest, readMcpToolProfileFromEnv } from "./toolCardinality.ts";
 import { smartFilterText } from "../services/compression/engines/mcpAccessibility/index.ts";
@@ -125,6 +128,8 @@ const TOTAL_MCP_TOOL_COUNT = countUniqueMcpTools({
   memoryTools,
   skillTools,
   agentSkillTools,
+  catalogTools,
+  skillDiscoveryTools,
   githubSkillTools,
   poolTools,
   gamificationTools,
@@ -132,6 +137,7 @@ const TOTAL_MCP_TOOL_COUNT = countUniqueMcpTools({
   notionTools,
   obsidianTools,
   localCorpusTools,
+  scriptVaultTools,
   compressionTools,
 });
 
@@ -306,6 +312,14 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
     ...MCP_TOOLS.map((t) => t.name),
     ...Object.keys(memoryTools),
     ...Object.keys(skillTools),
+    ...Object.keys(catalogTools),
+    ...Object.keys(skillDiscoveryTools),
+    ...Object.keys(
+      scriptVaultTools.reduce<Record<string, { name: string }>>((acc, t) => {
+        acc[t.name] = t;
+        return acc;
+      }, {})
+    ),
     ...Object.keys(compressionTools),
     ...Object.keys(poolTools),
     ...pluginTools.map((t) => t.name),
@@ -764,6 +778,54 @@ export function createMcpServer(options?: CreateMcpServerOptions): McpServer {
         toolDef.scopes
       )
     );
+  });
+
+  // ── Skill Hub Discovery + Catalog + Script Vault Tools ─────────────────────────
+  // Extracted from fork release/v3.8.52 (omniroute-plugin-skill-hub).
+  // Same registration pattern as skillTools/agentSkillTools above.
+  // catalogTools + skillDiscoveryTools are objects keyed by tool name;
+  // scriptVaultTools is an array of tool definitions.
+  type SkillHubToolDef = {
+    name: string;
+    description: string;
+    scopes?: readonly string[];
+    inputSchema: { parse: (v: unknown) => unknown };
+    handler: (args: never, extra?: McpToolExtraLike) => Promise<unknown>;
+  };
+  const skillHubToolSets: Array<Record<string, SkillHubToolDef>> = [
+    catalogTools as unknown as Record<string, SkillHubToolDef>,
+    skillDiscoveryTools as unknown as Record<string, SkillHubToolDef>,
+    Object.fromEntries(scriptVaultTools.map((t) => [t.name, t as unknown as SkillHubToolDef])),
+  ];
+  skillHubToolSets.forEach((toolSet) => {
+    Object.values(toolSet).forEach((toolDef) => {
+      server.registerTool(
+        toolDef.name,
+        {
+          description: toolDef.description,
+          // @ts-ignore: dynamic zod access
+          inputSchema: toolDef.inputSchema,
+        },
+        withScopeEnforcement(
+          toolDef.name,
+          async (args, extra) => {
+            try {
+              const parsedArgs = toolDef.inputSchema.parse(args ?? {});
+              const result = await (
+                toolDef.handler as (a: unknown, e?: McpToolExtraLike) => Promise<unknown>
+              )(parsedArgs, extra);
+              return {
+                content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+              };
+            } catch (err) {
+              const msg = toSafeMcpErrorMessage(err, "Skill hub tool execution failed");
+              return { content: [{ type: "text" as const, text: `Error: ${msg}` }], isError: true };
+            }
+          },
+          toolDef.scopes
+        )
+      );
+    });
   });
 
   // ── Plugin Tools ──────────────────────────────
