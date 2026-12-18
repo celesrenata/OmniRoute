@@ -290,6 +290,12 @@ COPY --chown=node:node --from=builder /app/node_modules/better-sqlite3 ./node_mo
 RUN test -f /app/node_modules/better-sqlite3/build/Release/better_sqlite3.node
 # migrations land at <standalone>/migrations via assembleStandalone; point the runtime at them.
 ENV OMNIROUTE_MIGRATIONS_DIR=/app/migrations
+# Fork plugin migrations live in their own namespaced directory (assembleStandalone
+# copies src/lib/db/plugin-migrations -> /app/plugin-migrations). Registering it here
+# records each file as `skillhub-NNN` in _omniroute_migrations, so the fork's plugin
+# schema can NEVER collide with an upstream numeric migration slot as upstream keeps
+# appending new migrations. See src/lib/db/migrationRunner/extraDirs.ts.
+ENV OMNIROUTE_EXTRA_MIGRATIONS_DIRS=skillhub=/app/plugin-migrations
 
 # Docker healthcheck script — not traced by Next.js standalone output, so copy
 # it explicitly. The HEALTHCHECK CMD references it as `node healthcheck.mjs`.

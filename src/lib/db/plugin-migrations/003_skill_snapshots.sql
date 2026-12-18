@@ -1,4 +1,4 @@
--- Migration 215: Skill snapshots with 30-day retention
+-- Migration skillhub-003 (plugin-migrations): Skill snapshots with 30-day retention
 -- Adds persistent snapshots to track skillset state across process restarts
 -- and provides a foundation for AI-driven discovery and automatic refresh.
 

@@ -93,6 +93,13 @@ spec:
             # and create the role+database in CNPG first.
             - name: DATA_DIR
               value: /app/data
+            # Fork plugin migrations (skill-hub / script-vault) live in their own
+            # namespaced directory so they never collide with upstream's bare numeric
+            # migration slots as upstream keeps appending new migrations. The image
+            # already bakes this env (Dockerfile); declared here too so the deploy
+            # manifest is self-describing. See src/lib/db/migrationRunner/extraDirs.ts.
+            - name: OMNIROUTE_EXTRA_MIGRATIONS_DIRS
+              value: skillhub=/app/plugin-migrations
             # Beta is a validation target: require API keys like production.
             - name: OMNIROUTE_REQUIRE_API_KEY
               value: "true"

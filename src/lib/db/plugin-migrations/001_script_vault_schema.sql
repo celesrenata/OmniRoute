@@ -1,4 +1,4 @@
--- Migration 213: Script Vault Schema
+-- Migration skillhub-001 (plugin-migrations): Script Vault Schema
 -- Creates the script_vault table to store versioned executable script artifacts
 
 -- Create the script_vault table

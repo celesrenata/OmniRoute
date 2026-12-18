@@ -302,6 +302,16 @@ export const EXTRA_MODULE_ENTRIES = [
     dest: ["node_modules", "bcryptjs"],
   },
   { label: "migrations", src: ["src", "lib", "db", "migrations"], dest: ["migrations"] },
+  {
+    // Fork plugin migrations live in their OWN namespaced directory so they never
+    // collide with upstream's bare numeric slots (recorded as `skillhub-NNN` via
+    // OMNIROUTE_EXTRA_MIGRATIONS_DIRS). Copied to /app/plugin-migrations and
+    // registered in the Dockerfile env. Empty dir is fine — the runner skips an
+    // extra dir with no matching files, but a MISSING dir throws, so always copy.
+    label: "plugin-migrations (namespaced, OMNIROUTE_EXTRA_MIGRATIONS_DIRS)",
+    src: ["src", "lib", "db", "plugin-migrations"],
+    dest: ["plugin-migrations"],
+  },
   { label: "MITM server", src: ["src", "mitm", "server.cjs"], dest: ["src", "mitm", "server.cjs"] },
   {
     // #9451: server.cjs requires 6 shims from ./_internal/ (bypass, ingest,
