@@ -375,6 +375,36 @@ export const OPTIONAL_BOOT_SUBSYSTEMS: ReadonlyArray<OptionalBootSubsystem> = [
           console.warn("[STARTUP] Embed WS proxy failed to start (non-fatal):", msg);
         }),
   },
+  {
+    name: "realtime-audio-proxy",
+    start: () =>
+      // Realtime audio (streaming dictation) WebSocket proxy (port 20133):
+      // tunnels browser PCM streams to the arcforge-stt node fleet with the
+      // same health-probe + node-failover contract as the batch transcription
+      // path. Plugin edition: the key validator + STT node resolver are
+      // injected as seams so the proxy stays standalone-runnable.
+      Promise.all([
+        import("@/lib/services/audioRealtimeProxy"),
+        import("@/lib/audio/nodeResolution"),
+        import("@/sse/services/auth"),
+        import("@/app/api/v1/_shared/audioProviderNodes"),
+      ])
+        .then(([proxy, nodes, auth, providerNodes]) => {
+          nodes.setNodeResolver(async () => {
+            const providers = await providerNodes.resolveDynamicAudioProviders(
+              "/v1/audio/transcriptions",
+              "audio-transcriptions"
+            );
+            return providers.map((p) => ({ id: p.id, baseUrl: p.baseUrl }));
+          });
+          proxy.setKeyValidator(auth.isValidApiKey);
+          return proxy.initRealtimeAudioProxyDaemon();
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn("[STARTUP] Realtime audio proxy failed to start (non-fatal):", msg);
+        }),
+  },
   // Conductor bridge (PRD Conductor RF1): mirrors OmniConductor hub tasks into the
   // A2A TaskManager via the hub SSE. Opt-in — self-gated on CONDUCTOR_HUB_URL.
   {

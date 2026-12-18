@@ -74,6 +74,9 @@ spec:
           ports:
             - name: http
               containerPort: 20128
+            # realtime-audio WS sidecar (same pod, separate socket)
+            - name: realtime-audio
+              containerPort: 20133
           env:
             # ---- Beta PostgreSQL database (same CNPG cluster, own database) ----
             - name: DATABASE_DRIVER
@@ -127,6 +130,9 @@ spec:
     - name: http
       port: 20128
       targetPort: http
+    - name: realtime-audio
+      port: 20133
+      targetPort: realtime-audio
 ---
 # Beta ingress on its own host — production hostnames are untouched.
 apiVersion: networking.k8s.io/v1
@@ -164,6 +170,16 @@ spec:
     - host: omniroute-beta.celestium.life
       http:
         paths:
+          # realtime-audio WS daemon → pod :20133 (same-origin reverse proxy;
+          # Traefik upgrades WS natively on websecure). Listed before the
+          # catch-all / so the more-specific path wins.
+          - path: /realtime-audio
+            pathType: Prefix
+            backend:
+              service:
+                name: omniroute-beta
+                port:
+                  name: realtime-audio
           - path: /
             pathType: Prefix
             backend:
