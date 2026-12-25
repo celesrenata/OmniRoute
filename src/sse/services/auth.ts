@@ -86,6 +86,7 @@ import {
   isProviderModelUnsupported400,
 } from "@omniroute/open-sse/services/accountFallback.ts";
 import { isSharedWalletCredits402 } from "@omniroute/open-sse/services/accountFallback/sharedWalletCredits.ts";
+import { isCapacityBusyError } from "@omniroute/open-sse/services/combo/comboPredicates.ts";
 import { isOpencodeFreeTierRefusalForProvider } from "@omniroute/open-sse/executors/opencodeGeoBlock.ts";
 import { isOpencodeFreeTierSkipped } from "@omniroute/open-sse/services/opencodeFreeTierSkip.ts";
 import { isLocalProvider } from "@omniroute/open-sse/config/providerRegistry.ts";
@@ -2695,6 +2696,21 @@ export async function markAccountUnavailable(
 
   try {
     await currentMutex;
+
+    // Capacity-busy 5xx is a BUSY signal, not an account failure (2026-12-25
+    // planner incident): the per-model lockout branch below would bench the
+    // model for the whole busy window (Model-only lockout ... 503 server_error
+    // 3s) and every LATER request would skip the target pre-dispatch ("all
+    // targets were skipped"). Rotate/queue without recording any state —
+    // mirrors the 500-skip branch further down (no lockout, connection stays
+    // active for sibling models).
+    if (isCapacityBusyError(status, errorText)) {
+      log.info(
+        "AUTH",
+        `Capacity-busy ${status} for ${provider ?? "unknown"}:${model ?? "n/a"} — no model lockout recorded (busy signal, not a failure)`
+      );
+      return { shouldFallback: true, cooldownMs: 0 };
+    }
 
     // STRICT_ZERO_COST: this connection just failed (whatever the reason) —
     // drop any cached "SAFE" free-allowance reading for it immediately rather

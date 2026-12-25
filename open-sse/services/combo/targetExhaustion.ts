@@ -27,7 +27,11 @@ import {
   isAlibabaModelStudioProvider,
 } from "../alibabaFreeTier.ts";
 import { RateLimitReason } from "../../config/constants.ts";
-import { isProviderCircuitOpenResult, isRequestScopedUpstreamFailure } from "./comboPredicates.ts";
+import {
+  isCapacityBusyError,
+  isProviderCircuitOpenResult,
+  isRequestScopedUpstreamFailure,
+} from "./comboPredicates.ts";
 import { isCloudflareFingerprintRejection } from "../errorClassifier.ts";
 // #10334 — connection-scope predicate shared with the persistence layer
 // (markAccountUnavailable) so the same-request combo skip and the persisted
@@ -562,6 +566,11 @@ function markConnectionLevelExhaustion(
     provider === "unknown" ||
     !CONNECTION_LEVEL_ERROR_STATUSES.includes(result.status) ||
     isProviderCircuitOpenResult(result, errorText) ||
+    // Capacity-busy 5xx ("is at capacity (1/1)") is a BUSY signal the combo
+    // loop QUEUES on — never a connection-health failure. Marking the
+    // connection exhausted here skipped the single target of a single-target
+    // combo ("all targets were skipped", 2026-12-25 22:20 incident).
+    isCapacityBusyError(result.status, errorText) ||
     requestScopedFailure ||
     isRequestScopedUpstreamFailure(structuredError) ||
     // #5085: empty-content 502 is a healthy connection returning no body — model-level, not
