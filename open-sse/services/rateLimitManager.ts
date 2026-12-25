@@ -579,7 +579,7 @@ function evictLimiter(key: string, limiter: Bottleneck): void {
 /**
  * Get or create a limiter for a given provider+connection combination
  */
-function getLimiterKey(provider, connectionId, model = null) {
+function getLimiterKey(provider, connectionId, model: string | null = null) {
   if (provider === "codex" && model) {
     return `${provider}:${getCodexRateLimitKey(connectionId, model)}`;
   }
@@ -596,7 +596,7 @@ function getLimiterKey(provider, connectionId, model = null) {
   return `${provider}:${connectionId}`;
 }
 
-function getLimiter(provider, connectionId, model = null) {
+function getLimiter(provider, connectionId, model: string | null = null): Bottleneck {
   const key = getLimiterKey(provider, connectionId, model);
 
   if (!limiters.has(key)) {
@@ -655,7 +655,11 @@ function getLimiter(provider, connectionId, model = null) {
   }
 
   limiterLastUsed.set(key, Date.now());
-  return limiters.get(key);
+  // The `if (!limiters.has(key))` block above guarantees the key is present, so
+  // `.get(key)` can only be undefined if a concurrent eviction raced us here.
+  // That is not possible in this synchronous section, so the non-null assertion
+  // is the honest type: callers treat the result as a live Bottleneck.
+  return limiters.get(key)!;
 }
 
 /**
@@ -674,7 +678,10 @@ export async function withRateLimit(
   connectionId,
   model,
   fn,
-  signal = null,
+  // Explicit type: `= null` alone infers `null`, which narrows the `signal?.x`
+  // uses below to `never` under strictNullChecks. Callers pass an
+  // AbortController's `.signal` (AbortSignal) or nothing.
+  signal: AbortSignal | null = null,
   remainingBudgetMs = undefined,
   correlationId = undefined,
   opts:
@@ -933,13 +940,14 @@ export function updateFromHeaders(provider, connectionId, headers, status, model
   const headerMap =
     provider === "claude" || provider === "anthropic" ? ANTHROPIC_HEADERS : STANDARD_HEADERS;
 
-  // Get header values (handle both Headers object and plain object)
-  const getHeader = (name: string) => {
-    return plainHeaders[name.toLowerCase()] || null;
+  // Get header values (handle both Headers object and plain object). A missing
+  // header returns undefined (not null) so parseInt/getHeader compose cleanly.
+  const getHeader = (name: string): string | undefined => {
+    return plainHeaders[name.toLowerCase()] || undefined;
   };
 
-  const limit = parseInt(getHeader(headerMap.limit));
-  const remaining = parseInt(getHeader(headerMap.remaining));
+  const limit = parseInt(getHeader(headerMap.limit) ?? "");
+  const remaining = parseInt(getHeader(headerMap.remaining) ?? "");
   const resetStr = getHeader(headerMap.reset);
   const retryAfterStr = getHeader(headerMap.retryAfter);
   const overLimit = getHeader(STANDARD_HEADERS.overLimit);

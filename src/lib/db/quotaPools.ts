@@ -129,6 +129,9 @@ interface StatementLike<TRow = unknown> {
 interface DbLike {
   prepare: <TRow = unknown>(sql: string) => StatementLike<TRow>;
   transaction: <T>(fn: () => T) => () => T;
+  // Present on every real driver instance (better-sqlite3 / pg-native / sql.js);
+  // used to pick the row-id column (rowid vs ctid) and the JSON-array dialect.
+  driver?: string;
 }
 
 function getDb(): DbLike {

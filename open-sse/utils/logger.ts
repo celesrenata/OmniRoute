@@ -29,11 +29,18 @@ type LogLevel = keyof typeof LEVELS;
 type LogMetadata = Record<string, unknown>;
 type ConsoleFn = (...data: unknown[]) => void;
 
+// `meta` also accepts a plain string: call sites widely log
+// `log.error("Failed to ...:", sanitizeErrorMessage(error))`, and the runtime
+// already handles a string meta gracefully (it falls through formatMeta's
+// non-object guard and is ignored). Typing it `LogMetadata | string` keeps those
+// call sites honest instead of forcing an object wrapper everywhere.
+type LogMeta = LogMetadata | string | null;
+
 type TaggedLogger = {
-  debug: (message: string, meta?: LogMetadata | null) => void;
-  info: (message: string, meta?: LogMetadata | null) => void;
-  warn: (message: string, meta?: LogMetadata | null) => void;
-  error: (message: string, meta?: LogMetadata | null) => void;
+  debug: (message: string, meta?: LogMeta) => void;
+  info: (message: string, meta?: LogMeta) => void;
+  warn: (message: string, meta?: LogMeta) => void;
+  error: (message: string, meta?: LogMeta) => void;
 };
 
 type RequestScopedLogger = {
@@ -113,10 +120,14 @@ function formatMeta(meta?: LogMetadata | null): string {
  * @returns {{ debug: Function, info: Function, warn: Function, error: Function }}
  */
 export function logger(tag: string): TaggedLogger {
-  const emit = (level: LogLevel, message: string, meta?: LogMetadata | null): void => {
+  const emit = (level: LogLevel, message: string, meta?: LogMeta): void => {
     if (LEVELS[level] < currentLevel) return;
     const consoleFn = getConsoleFn(level);
 
+    // A string `meta` is appended to the message (`log.error("Failed:", detail)`
+    // is the common console-style call); an object is rendered as JSON metadata.
+    // Previously a string meta fell through formatMeta's non-object guard and was
+    // silently dropped, losing the caller's detail.
     if (jsonFormat) {
       const entry: Record<string, unknown> = {
         ts: new Date().toISOString(),
@@ -124,12 +135,15 @@ export function logger(tag: string): TaggedLogger {
         tag,
         msg: message,
       };
-      if (meta && typeof meta === "object" && Object.keys(meta).length > 0) {
+      if (typeof meta === "string") {
+        if (meta) entry.msg = `${message} ${meta}`;
+      } else if (meta && typeof meta === "object" && Object.keys(meta).length > 0) {
         entry.data = meta;
       }
       consoleFn(JSON.stringify(entry));
     } else {
-      consoleFn(`[${level.toUpperCase()}] [${tag}] ${message}${formatMeta(meta)}`);
+      const metaText = typeof meta === "string" ? (meta ? ` ${meta}` : "") : formatMeta(meta);
+      consoleFn(`[${level.toUpperCase()}] [${tag}] ${message}${metaText}`);
     }
   };
 

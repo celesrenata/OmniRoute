@@ -64,6 +64,9 @@ import {
   isStreamEarlyEofErrorBody,
   isLocalKeyPolicyBreachErrorBody,
   isLocalQueueCapacityErrorBody,
+  isCapacityBusyError,
+  DEFAULT_CAPACITY_QUEUE_BUDGET_MS,
+  DEFAULT_CAPACITY_QUEUE_MAX_RETRIES,
   toRecordedTarget,
   resolveDelayMs,
   resolvePersistedConnectionCooldownSkipReason,
@@ -150,6 +153,22 @@ export async function executeTargetAttempt(opts: {
           target
         ),
     });
+
+  // Capacity-queue state (single-slot local model busy, 2026-12-25 planner
+  // incident). A 5xx whose body says "at capacity" is a BUSY signal, not a model
+  // failure: the loop retries the SAME target with bounded backoff (a real queue)
+  // instead of lockout+skip+cascade. Bounded by a wall-clock budget AND a retry
+  // count so a genuinely-dead model can't queue forever; the retry delay bounds
+  // the queue against hot-looping. See comboPredicates.DEFAULT_CAPACITY_QUEUE_*.
+  const capacityQueueBudgetMs = resolveDelayMs(
+    deps.config.capacityQueueBudgetMs,
+    DEFAULT_CAPACITY_QUEUE_BUDGET_MS
+  );
+  const capacityQueueMaxRetries = Math.floor(
+    Number(deps.config.capacityQueueMaxRetries ?? DEFAULT_CAPACITY_QUEUE_MAX_RETRIES)
+  );
+  let capacityQueueRetries = 0;
+  const capacityQueueStartMs = Date.now();
 
   // Retry loop for transient errors
   for (let retry = 0; retry <= deps.maxRetries; retry++) {
@@ -1182,6 +1201,55 @@ export async function executeTargetAttempt(opts: {
         !isTokenLimitBreach &&
         !scopedFailure &&
         [408, 429, 500, 502, 503, 504].includes(result.status);
+
+      // Capacity-queue intercept (2026-12-25 planner incident): a single-slot
+      // local model (llama-cpp / vllm / ollama-local) that is already grinding a
+      // request answers a concurrent one with its OWN busy message — e.g.
+      // `[503]: deepseek-v41-1017 is at capacity (1/1)`. That is a "the model is
+      // BUSY, try again later" signal, NOT a model failure. The historical path
+      // classified it as a plain SERVER_ERROR → model-only lockout (3s) + target
+      // skip → "All models failed" → cascade into tier-3, so one busy single-slot
+      // model took the whole planner path down across every replica.
+      //
+      // Tolerant behavior (operator decision: pure queue): retry the SAME target
+      // with bounded backoff instead of lockout+skip+cascade. The retry delay
+      // bounds the queue against hot-looping; the wall-clock budget + retry count
+      // bound it so a genuinely-dead model can't queue forever. When the budget
+      // is exhausted we fall through to the normal transient path (lockout +
+      // skip + cascade), so a truly-dead model still fails over.
+      const isCapacityBusy = isCapacityBusyError(result.status, errorText);
+      if (
+        isCapacityBusy &&
+        capacityQueueRetries < capacityQueueMaxRetries &&
+        Date.now() - capacityQueueStartMs < capacityQueueBudgetMs
+      ) {
+        capacityQueueRetries++;
+        const queueDelayMs = Math.min(
+          retryDelayMs * 2 ** Math.min(capacityQueueRetries - 1, 6),
+          30_000
+        );
+        deps.log.info(
+          "COMBO",
+          `${modelStr} is busy (capacity) — queuing (attempt ${capacityQueueRetries}/${capacityQueueMaxRetries}) in ${queueDelayMs}ms`
+        );
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, queueDelayMs);
+          deps.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve(undefined);
+            },
+            { once: true }
+          );
+        });
+        if (deps.signal?.aborted) {
+          deps.log.info("COMBO", `Client disconnected during capacity queue — aborting`);
+          return { ok: false, response: errorResponse(499, "Client disconnected") };
+        }
+        continue; // Queue: retry the same busy target after the backoff delay
+      }
+
       // failoverBeforeRetry means what it says: prefer the next sibling
       // target over hammering this one again. Without this check, a
       // transient error always re-hit the SAME model up to maxRetries

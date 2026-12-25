@@ -119,6 +119,14 @@ export const MAX_COMBO_DEPTH = 3;
 export const MAX_COMBO_DEPTH_HARD_CAP = 10;
 export const MAX_FALLBACK_WAIT_MS = 5000;
 export const MAX_GLOBAL_ATTEMPTS = 30;
+// Capacity-queue (single-slot local model busy, 2026-12-25 planner incident): a
+// 5xx whose body says "at capacity" is a BUSY signal, not a model failure — the
+// loop must retry the SAME target with bounded backoff instead of lockout+skip
+// +cascade. These bound that queue so it can outlast a long single-slot request
+// (the live 6-min grind) without hot-looping. Operator-tunable via
+// combo.config.capacityQueueBudgetMs / capacityQueueMaxRetries.
+export const DEFAULT_CAPACITY_QUEUE_BUDGET_MS = 120_000;
+export const DEFAULT_CAPACITY_QUEUE_MAX_RETRIES = 8;
 // Absolute safety ceiling for the operator-configured shared attempt budget
 // (#11134). config.maxGlobalAttempts can raise the default (30) or lower it,
 // but never above this cap — an unbounded attempt budget is the same runaway
@@ -547,6 +555,25 @@ export function isBudgetBreachErrorBody(errorBody: unknown): boolean {
   const error = (errorBody as Record<string, unknown>).error;
   if (!error || typeof error !== "object") return false;
   return (error as Record<string, unknown>).code === "BUDGET_EXCEEDED";
+}
+
+/**
+ * A single-slot local model (llama-cpp / vllm / ollama-local) that is already
+ * grinding a request answers a second concurrent one with its OWN busy message
+ * — e.g. `[503]: deepseek-v41-1017 is at capacity (1/1)` (2026-12-25 planner
+ * incident). That is a "the model is BUSY, try again later" signal, not a model
+ * failure: locking the model out benches every later request for the whole busy
+ * window and a single-target combo then cascades. The retry loop must QUEUE
+ * (retry the same target with bounded backoff) on this instead.
+ *
+ * Deliberately narrow: only a 5xx whose body/text says "at capacity" (optionally
+ * followed by an `(N/M)` slot counter). A generic 503 with no capacity wording is
+ * a real failure and keeps the lockout/skip path.
+ */
+export function isCapacityBusyError(status: number, errorText: string): boolean {
+  if (status < 500 || status > 599) return false;
+  if (typeof errorText !== "string" || !errorText) return false;
+  return /\bat capacity\b/i.test(errorText);
 }
 
 /** Local limiter capacity is not an upstream/provider failure and must not cascade. */
