@@ -15,7 +15,7 @@ const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "omniroute-runtime-u
 const ORIGINAL_DATA_DIR = process.env.DATA_DIR;
 process.env.DATA_DIR = TEST_DATA_DIR;
 
-const { acquire, buildAccountSemaphoreKey, resetAll } =
+const { acquire, buildAccountSemaphoreKey, markBlocked, resetAll } =
   await import("../../open-sse/services/accountSemaphore.ts");
 const { isRuntimeUnitAtConcurrencyCap } =
   await import("../../open-sse/services/combo/runtimeUnitCapacity.ts");
@@ -66,7 +66,7 @@ test.after(() => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-test("isRuntimeUnitAtConcurrencyCap returns true for a model unit at cap", async () => {
+test("isRuntimeUnitAtConcurrencyCap returns false for a BUSY (not blocked) model unit at cap", async () => {
   const connectionId = "conn-feather-cap";
   const provider = "featherless-ai";
   const key = buildAccountSemaphoreKey({ provider, accountKey: connectionId });
@@ -86,10 +86,12 @@ test("isRuntimeUnitAtConcurrencyCap returns true for a model unit at cap", async
   };
 
   try {
+    // A busy (running >= cap, NOT blocked) account is NOT a skip: the request
+    // proceeds and queues on the queueable dispatch gates instead of overflowing.
     assert.equal(
       await isRuntimeUnitAtConcurrencyCap(unit, [], async () => 2),
-      true,
-      "unit should be at cap when two slots are in use"
+      false,
+      "busy (not blocked) account must proceed so the dispatch gate can queue"
     );
 
     release1();
@@ -105,7 +107,33 @@ test("isRuntimeUnitAtConcurrencyCap returns true for a model unit at cap", async
   }
 });
 
-test("protected priority model stops at local capacity", async () => {
+test("isRuntimeUnitAtConcurrencyCap returns true for a BLOCKED model unit (genuine cooldown)", async () => {
+  const connectionId = "conn-feather-blocked";
+  const provider = "featherless-ai";
+  const key = buildAccountSemaphoreKey({ provider, accountKey: connectionId });
+  markBlocked(key, 60_000);
+
+  const unit: ResolvedComboUnit = {
+    kind: "model",
+    stepId: "step-1",
+    executionKey: "step-1",
+    modelStr: "featherless-ai/deepseek-ai/DeepSeek-V4-Pro",
+    provider,
+    providerId: provider,
+    connectionId,
+    weight: 0,
+    label: null,
+  };
+
+  // A blocked (cooldown) account is a genuine skip — the target is unavailable.
+  assert.equal(
+    await isRuntimeUnitAtConcurrencyCap(unit, [], async () => 2),
+    true,
+    "blocked account must skip (genuine cooldown)"
+  );
+});
+
+test("protected priority model proceeds (queues) when its slot is merely busy, not blocked", async () => {
   const primaryConnectionId = "conn-protected-capacity";
   const provider = "featherless-ai";
   seedConnection(primaryConnectionId, provider, 1);
@@ -144,14 +172,54 @@ test("protected priority model stops at local capacity", async () => {
         return okResponse();
       },
     });
-    assert.equal(result.status, 503);
-    assert.deepEqual(calls, []);
+    // A busy (not blocked) slot is queueable: the request proceeds to the
+    // primary model instead of instantly overflowing to the backup tier.
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, ["featherless-ai/deepseek-ai/DeepSeek-V4-Pro"]);
   } finally {
     release();
   }
 });
 
-test("protected priority combo-ref stops when its child is at local capacity", async () => {
+test("protected priority model stops when its slot is genuinely blocked (cooldown)", async () => {
+  const primaryConnectionId = "conn-protected-blocked";
+  const provider = "featherless-ai";
+  seedConnection(primaryConnectionId, provider, 1);
+  markBlocked(buildAccountSemaphoreKey({ provider, accountKey: primaryConnectionId }), 60_000);
+  const calls: string[] = [];
+  const combo = {
+    name: "protected-model-blocked",
+    strategy: "priority",
+    models: [
+      {
+        kind: "model",
+        model: "featherless-ai/deepseek-ai/DeepSeek-V4-Pro",
+        providerId: provider,
+        connectionId: primaryConnectionId,
+        fallbackOnlyOnQuotaExhaustion: true,
+      },
+      { kind: "model", model: "alibaba/backup", providerId: "alibaba" },
+    ],
+    config: { nestedComboMode: "execute", maxRetries: 0 },
+  };
+  const result = await handleComboChat({
+    body: {},
+    combo,
+    allCombos: [combo],
+    log: createLog(),
+    settings: null,
+    isModelAvailable: async () => true,
+    handleSingleModel: async (_body, modelStr) => {
+      calls.push(modelStr);
+      return okResponse();
+    },
+  });
+  // A blocked (cooldown) slot is a genuine skip — the protected target stops.
+  assert.equal(result.status, 503);
+  assert.deepEqual(calls, []);
+});
+
+test("protected priority combo-ref proceeds (queues) when its child is merely busy, not blocked", async () => {
   const connectionId = "conn-protected-child-capacity";
   const provider = "featherless-ai";
   seedConnection(connectionId, provider, 1);
@@ -189,11 +257,51 @@ test("protected priority combo-ref stops when its child is at local capacity", a
         return okResponse();
       },
     });
-    assert.equal(result.status, 503);
-    assert.deepEqual(calls, []);
+    // A busy (not blocked) child slot is queueable: the outer combo-ref proceeds
+    // into the child instead of instantly overflowing to the backup tier.
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls, ["featherless-ai/child"]);
   } finally {
     release();
   }
+});
+
+test("protected priority combo-ref stops when its child is genuinely blocked (cooldown)", async () => {
+  const connectionId = "conn-protected-child-blocked";
+  const provider = "featherless-ai";
+  seedConnection(connectionId, provider, 1);
+  markBlocked(buildAccountSemaphoreKey({ provider, accountKey: connectionId }), 60_000);
+  const child = {
+    name: "protected-child-blocked",
+    strategy: "priority",
+    models: [{ kind: "model", model: "featherless-ai/child", providerId: provider, connectionId }],
+    config: { maxRetries: 0 },
+  };
+  const outer = {
+    name: "protected-child-blocked-outer",
+    strategy: "priority",
+    models: [
+      { kind: "combo-ref", comboName: child.name, fallbackOnlyOnQuotaExhaustion: true },
+      { kind: "model", model: "alibaba/backup", providerId: "alibaba" },
+    ],
+    config: { nestedComboMode: "execute", maxRetries: 0 },
+  };
+  const calls: string[] = [];
+  const result = await handleComboChat({
+    body: {},
+    combo: outer,
+    allCombos: [outer, child],
+    log: createLog(),
+    settings: null,
+    isModelAvailable: async () => true,
+    handleSingleModel: async (_body, modelStr) => {
+      calls.push(modelStr);
+      return okResponse();
+    },
+  });
+  // A blocked (cooldown) child slot is a genuine skip — the protected target stops.
+  assert.equal(result.status, 503);
+  assert.deepEqual(calls, []);
 });
 
 test("protected priority unit keeps non-quota failure trust across retries", async () => {
@@ -490,7 +598,7 @@ test("nested child aggregate allows protected parent fallback when every failure
   assert.deepEqual(calls, [firstQuotaModel, secondQuotaModel, paidBackup]);
 });
 
-test("execute fill-first overflows to the next unit when the first connection is at cap", async () => {
+test("execute fill-first proceeds on a BUSY (not blocked) first connection instead of overflowing", async () => {
   const primaryConnectionId = "conn-primary-overflow";
   const backupConnectionId = "conn-backup-overflow";
   const provider = "featherless-ai";
@@ -536,10 +644,62 @@ test("execute fill-first overflows to the next unit when the first connection is
       allCombos: [combo],
     });
 
+    // A busy (not blocked) first connection is queueable: fill-first proceeds to
+    // the primary model instead of overflowing to the backup. The dispatch gate
+    // downstream queues the request rather than skipping the tier.
     assert.equal(result.ok, true);
-    assert.deepEqual(calls, ["alibaba/qwen3.7-max-preview"]);
+    assert.deepEqual(calls, ["featherless-ai/deepseek-ai/DeepSeek-V4-Pro"]);
   } finally {
     release1();
     release2();
   }
+});
+
+test("execute fill-first overflows to the next unit when the first connection is BLOCKED (cooldown)", async () => {
+  const primaryConnectionId = "conn-primary-blocked-overflow";
+  const backupConnectionId = "conn-backup-blocked-overflow";
+  const provider = "featherless-ai";
+  seedConnection(primaryConnectionId, provider, 2);
+  seedConnection(backupConnectionId, "alibaba", 2);
+
+  markBlocked(buildAccountSemaphoreKey({ provider, accountKey: primaryConnectionId }), 60_000);
+
+  const calls: string[] = [];
+  const combo = {
+    name: "blocked-overflow-execute",
+    strategy: "fill-first",
+    models: [
+      {
+        kind: "model",
+        model: "featherless-ai/deepseek-ai/DeepSeek-V4-Pro",
+        providerId: provider,
+        connectionId: primaryConnectionId,
+      },
+      {
+        kind: "model",
+        model: "alibaba/qwen3.7-max-preview",
+        providerId: "alibaba",
+        connectionId: backupConnectionId,
+      },
+    ],
+    config: { nestedComboMode: "execute", maxRetries: 0, retryDelayMs: 0 },
+  };
+
+  const result = await handleComboChat({
+    body: {},
+    combo,
+    handleSingleModel: async (_body, modelStr) => {
+      calls.push(modelStr);
+      return okResponse();
+    },
+    isModelAvailable: async () => true,
+    log: createLog(),
+    settings: null,
+    allCombos: [combo],
+  });
+
+  // A genuinely blocked (cooldown) first connection is a real skip: fill-first
+  // overflows to the backup.
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ["alibaba/qwen3.7-max-preview"]);
 });

@@ -374,6 +374,24 @@ export function isAccountSemaphoreFull(
   return !isBypassed(effectiveCap) && (gate.running >= effectiveCap || isBlocked(gate));
 }
 
+/**
+ * True ONLY when the account's gate is in an explicit cooldown (`markBlocked`),
+ * as opposed to merely BUSY (`running >= maxConcurrency`).
+ *
+ * Combo pre-dispatch gates use this to tell the two apart: a blocked account is
+ * a genuine cooldown (quota/rate-limit) and the target is skipped, while a merely
+ * busy account lets the request PROCEED so it queues on the queueable dispatch
+ * gates (the `conn:` semaphore in executeTargetAttempt and the chatCore account
+ * semaphore) instead of being skipped outright. This is the planner
+ * ALL_TARGETS_SKIPPED fix — a brief burst on a single-slot connection queues
+ * rather than instantly overflowing to the next tier.
+ */
+export function isAccountSemaphoreBlocked(provider: string, accountKey: string): boolean {
+  const gate = gates.get(buildAccountSemaphoreKey({ provider, accountKey }));
+  if (!gate) return false;
+  return isBlocked(gate);
+}
+
 export function reset(key: string): void {
   const gate = gates.get(key);
   if (!gate) return;
