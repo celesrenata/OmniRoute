@@ -96,36 +96,38 @@ only if the request carries an `Authorization: Bearer <api-key>` whose
 metadata includes the `manage` scope (or `admin`). The carve-out is gated
 explicitly per-path via `LOCAL_ONLY_MANAGE_SCOPE_BYPASS_PREFIXES` so the
 default for any new LOCAL_ONLY path remains strict-loopback. Unauthenticated
-requests and requests with non-manage keys are still rejected with
-`403 LOCAL_ONLY`.
+requests and requests with no valid key are still rejected with
+`403 LOCAL_ONLY`. (The two MCP transport routes carry an additional,
+per-route any-valid-key carve-out — see below.)
 
 Today the only bypassable prefix is `/api/mcp/`. `/api/cli-tools/runtime/` and
 `/api/services/` are intentionally excluded because they can spawn arbitrary
 subprocesses (`npm install`, `node`), which is the exact CVE class the
 LOCAL_ONLY tier exists to prevent.
 
-**#7895 — `mcp:connect` narrow scope:** the `/api/mcp/` carve-out ALSO accepts
-a Bearer key holding the narrow `mcp:connect` scope
-(`src/shared/constants/managementScopes.ts::MCP_CONNECT_SCOPE`), checked via
-`hasMcpConnectOrManageScope()` in `src/server/authz/policies/management.ts`.
-This is scoped to `/api/mcp/` ONLY — `mcp:connect` grants nothing on any other
-management route (including every other LOCAL_ONLY bypass prefix, should one
-ever be added), and it is deliberately excluded from
-`MANAGEMENT_API_KEY_SCOPES`. A key holding `manage`/`admin` still passes the
-carve-out exactly as before; `mcp:connect` is a lower-privilege alternative
-for remote MCP-only callers who should not need broad management access.
+**2026-11-27 — any-key transport carve-out:** the `/api/mcp/stream` and
+`/api/mcp/sse` transport routes also accept ANY valid API key, scope-agnostic
+(route guard `acceptAnyApiKey` + `MCP_ANY_KEY_TRANSPORT_PATHS` in
+`src/server/authz/policies/management.ts`). A plain inference key (no
+`manage`/`admin`/`mcp:connect`) can now reach the MCP transport from a remote
+peer. The carve-out is per-route: every other `/api/mcp/*` sub-route (status,
+tools, audit, audit/stats) and the `DELETE /api/mcp/stream` session-teardown
+still require `manage`/`admin`/`mcp:connect`. Per-tool scope enforcement
+(`OMNIROUTE_MCP_ENFORCE_SCOPES`, ships OFF) is a separate, opt-in gate that
+can further restrict what a connected caller may invoke.
 
-| Request                                             | Path                       | Result                                                  |
-| --------------------------------------------------- | -------------------------- | ------------------------------------------------------- |
-| Non-loopback, no Bearer                             | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
-| Non-loopback, Bearer with `manage` scope            | `/api/mcp/*`               | Allow                                                   |
-| Non-loopback, Bearer with `mcp:connect` scope       | `/api/mcp/*`               | Allow                                                   |
-| Non-loopback, Bearer without `manage`/`mcp:connect` | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
-| Non-loopback, Bearer with `mcp:connect` scope       | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY                                          |
-| Non-loopback, Bearer with `manage` scope            | `/api/cli-tools/runtime/*` | 403 LOCAL_ONLY                                          |
-| Non-loopback, authenticated dashboard session       | `/api/mcp/*`               | Allow (dashboard-session bypass, management.ts:149-160) |
-| Non-loopback, no Bearer / no session                | `/api/mcp/*`               | 403 LOCAL_ONLY                                          |
-| Loopback, any/no Bearer                             | any LOCAL_ONLY             | Allow (gate passes)                                     |
+| Request                                             | Path                                                                             | Result                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Non-loopback, no Bearer                             | `/api/mcp/*`                                                                     | 403 LOCAL_ONLY                                  |
+| Non-loopback, any valid Bearer key (scopeless ok)   | `/api/mcp/stream`, `/api/mcp/sse`                                                | Allow                                           |
+| Non-loopback, Bearer with `manage` scope            | `/api/mcp/*`                                                                     | Allow                                           |
+| Non-loopback, Bearer with `mcp:connect` scope       | `/api/mcp/*`                                                                     | Allow                                           |
+| Non-loopback, Bearer without `manage`/`mcp:connect` | `/api/mcp/status`, `/api/mcp/tools`, `/api/mcp/audit*`, `DELETE /api/mcp/stream` | 403 LOCAL_ONLY                                  |
+| Non-loopback, Bearer with `mcp:connect` scope       | `/api/cli-tools/runtime/*`                                                       | 403 LOCAL_ONLY                                  |
+| Non-loopback, Bearer with `manage` scope            | `/api/cli-tools/runtime/*`                                                       | 403 LOCAL_ONLY                                  |
+| Non-loopback, authenticated dashboard session       | `/api/mcp/*`                                                                     | Allow (dashboard-session bypass, management.ts) |
+| Non-loopback, no Bearer / no session                | `/api/mcp/*`                                                                     | 403 LOCAL_ONLY                                  |
+| Loopback, any/no Bearer                             | any LOCAL_ONLY                                                                   | Allow (gate passes)                             |
 
 #### Operator guidance & auditing
 
