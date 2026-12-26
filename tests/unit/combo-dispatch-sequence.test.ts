@@ -8,10 +8,13 @@
  *      interleave in exact order 5090 → 4070Ti → 5090 → GLM. Each concurrent
  *      request starts at the next sequence entry because the per-combo cursor
  *      advances at admission (rotation time), not at settle.
- *   B. A sequence head that is at the per-connection concurrency cap is SKIPPED
- *      to the next entry (fail-safe), and when the entire sequence is at
- *      capacity the request falls through to a tier-2 fallback target rather
- *      than stalling or erroring.
+ *   B. A sequence head whose connection is in a GENUINE cooldown (blocked via
+ *      markBlocked) is SKIPPED to the next entry (fail-safe), and when the
+ *      entire sequence is blocked the request falls through to a tier-2
+ *      fallback target rather than stalling or erroring. A merely BUSY slot
+ *      (running >= maxConcurrency) is NOT skipped — it proceeds and queues on
+ *      the queueable dispatch gates (planner fix: busy -> proceed/queue,
+ *      blocked -> skip).
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -27,7 +30,7 @@ const { handleComboChat } = await import("../../open-sse/services/combo.ts");
 const { dispatchSeqCounters, rrStickyTargets, weightedStickyTargets } =
   await import("../../open-sse/services/combo/rrState.ts");
 const {
-  acquire,
+  markBlocked,
   buildAccountSemaphoreKey,
   resetAll: resetAllAccountSemaphores,
 } = await import("../../open-sse/services/accountSemaphore.ts");
@@ -190,22 +193,66 @@ test("four simultaneous jobs interleave 5090 -> 4070Ti -> 5090 -> GLM", async ()
   for (const result of results) assert.equal(result.ok, true);
 });
 
-test("a sequence head at capacity is skipped to the next entry (fail-safe)", async () => {
+test("a sequence head in cooldown is skipped to the next entry (fail-safe)", async () => {
   seedConnection(CONN_5090, "vllm", 2);
   seedConnection(CONN_4070TI, "ollama-local", 1);
   seedConnection(CONN_GLM, "llama-cpp", 1);
 
-  // Hold the single 4070 Ti slot so its connection reports at-capacity.
+  // Put the 4070 Ti connection into a GENUINE cooldown (quota/rate-limit
+  // block), the only account-gate state that skips a target. A merely busy
+  // slot is NOT skipped — it proceeds and queues on the dispatch gates (see
+  // #esnixi planner fix: busy -> proceed/queue, blocked -> skip).
+  markBlocked(
+    buildAccountSemaphoreKey({ provider: "ollama-local", accountKey: CONN_4070TI }),
+    60_000
+  );
+
+  // Pre-advance the cursor so this single job's rotated head is the 4070 Ti step.
+  dispatchSeqCounters.set("t1-skip", 1);
+
+  const combo = tier1Combo("t1-skip");
+  const calls: Array<{ modelStr: string; connectionId: string | null }> = [];
+  const result = await handleComboChat({
+    body: {},
+    combo,
+    handleSingleModel: async (_body, modelStr, target?: { connectionId?: string | null }) => {
+      calls.push({ modelStr, connectionId: target?.connectionId ?? null });
+      return okResponse();
+    },
+    isModelAvailable: async () => true,
+    log: createLog(),
+    settings: null,
+    allCombos: [combo],
+  });
+
+  assert.equal(result.ok, true, "request must still dispatch to a live target");
+  assert.equal(calls.length, 1, "the blocked head is skipped, not dispatched");
+  assert.notEqual(calls[0].connectionId, CONN_4070TI, "the blocked 4070 Ti head must be skipped");
+  // Rotated order from cursor=1 is [4070ti, 5090b, glm, 5090a]; skipping the
+  // 4070 Ti lands on the next entry, the second 5090 step.
+  assert.equal(calls[0].connectionId, CONN_5090, "skip advances to the next sequence entry");
+});
+
+test("a sequence head that is merely BUSY proceeds (queues), not skipped", async () => {
+  const { acquire } = await import("../../open-sse/services/accountSemaphore.ts");
+  seedConnection(CONN_5090, "vllm", 2);
+  seedConnection(CONN_4070TI, "ollama-local", 1);
+  seedConnection(CONN_GLM, "llama-cpp", 1);
+
+  // Hold the single 4070 Ti slot — BUSY (running >= maxConcurrency), NOT a
+  // genuine cooldown. Per the planner fix (busy -> proceed/queue, blocked ->
+  // skip) a busy head is NOT skipped: the request proceeds to it and queues
+  // on the queueable dispatch gates instead of overflowing to the next tier.
   const release4070 = await acquire(
     buildAccountSemaphoreKey({ provider: "ollama-local", accountKey: CONN_4070TI }),
     { maxConcurrency: 1 }
   );
 
   // Pre-advance the cursor so this single job's rotated head is the 4070 Ti step.
-  dispatchSeqCounters.set("t1-skip", 1);
+  dispatchSeqCounters.set("t1-busy", 1);
 
   try {
-    const combo = tier1Combo("t1-skip");
+    const combo = tier1Combo("t1-busy");
     const calls: Array<{ modelStr: string; connectionId: string | null }> = [];
     const result = await handleComboChat({
       body: {},
@@ -220,93 +267,87 @@ test("a sequence head at capacity is skipped to the next entry (fail-safe)", asy
       allCombos: [combo],
     });
 
-    assert.equal(result.ok, true, "request must still dispatch to a live target");
-    assert.equal(calls.length, 1, "the at-capacity head is skipped, not dispatched");
-    assert.notEqual(
+    assert.equal(result.ok, true, "request must succeed");
+    // The busy head PROCEEDS (it is queueable), so it is the one dispatched —
+    // NOT skipped to the next entry. A merely-busy slot must never overflow.
+    assert.equal(calls.length, 1, "the busy head is dispatched (queues), not skipped");
+    assert.equal(
       calls[0].connectionId,
       CONN_4070TI,
-      "the at-capacity 4070 Ti head must be skipped"
+      "a merely busy (not blocked) head must proceed, not be skipped"
     );
-    // Rotated order from cursor=1 is [4070ti, 5090b, glm, 5090a]; skipping the
-    // 4070 Ti lands on the next entry, the second 5090 step.
-    assert.equal(calls[0].connectionId, CONN_5090, "skip advances to the next sequence entry");
   } finally {
     release4070();
   }
 });
 
-test("whole sequence at capacity falls through to the tier-2 fallback target", async () => {
+test("whole sequence in cooldown falls through to the tier-2 fallback target", async () => {
   seedConnection(CONN_5090, "vllm", 1);
   seedConnection(CONN_4070TI, "ollama-local", 1);
   seedConnection(CONN_GLM, "llama-cpp", 1);
   seedConnection(CONN_TIER2, "openrouter", 1);
 
-  // Saturate every tier-1 connection in the sequence.
-  const releases = await Promise.all([
-    acquire(buildAccountSemaphoreKey({ provider: "vllm", accountKey: CONN_5090 }), {
-      maxConcurrency: 1,
-    }),
-    acquire(buildAccountSemaphoreKey({ provider: "ollama-local", accountKey: CONN_4070TI }), {
-      maxConcurrency: 1,
-    }),
-    acquire(buildAccountSemaphoreKey({ provider: "llama-cpp", accountKey: CONN_GLM }), {
-      maxConcurrency: 1,
-    }),
-  ]);
+  // Put every tier-1 connection in the sequence into a GENUINE cooldown
+  // (quota/rate-limit block). Only a blocked account skips a target; a merely
+  // busy slot proceeds and queues (planner fix: busy -> proceed/queue,
+  // blocked -> skip). With the whole sequence blocked the request falls
+  // through to the un-sequenced tier-2 tail.
+  markBlocked(buildAccountSemaphoreKey({ provider: "vllm", accountKey: CONN_5090 }), 60_000);
+  markBlocked(
+    buildAccountSemaphoreKey({ provider: "ollama-local", accountKey: CONN_4070TI }),
+    60_000
+  );
+  markBlocked(buildAccountSemaphoreKey({ provider: "llama-cpp", accountKey: CONN_GLM }), 60_000);
 
-  try {
-    // The sequence names only the four tier-1 steps; the un-sequenced tier-2 step
-    // is appended as the tail and is reached only after the whole sequence is skipped.
-    const combo = {
-      name: "t1-exhausted",
-      strategy: "priority",
-      models: [
-        { kind: "model", id: "t1-exhausted-5090a", model: MODEL_5090, connectionId: CONN_5090 },
-        {
-          kind: "model",
-          id: "t1-exhausted-4070ti",
-          model: MODEL_4070TI,
-          connectionId: CONN_4070TI,
-        },
-        { kind: "model", id: "t1-exhausted-5090b", model: MODEL_5090, connectionId: CONN_5090 },
-        { kind: "model", id: "t1-exhausted-glm", model: MODEL_GLM, connectionId: CONN_GLM },
-        { kind: "model", id: "t1-exhausted-t2", model: MODEL_TIER2, connectionId: CONN_TIER2 },
+  // The sequence names only the four tier-1 steps; the un-sequenced tier-2 step
+  // is appended as the tail and is reached only after the whole sequence is skipped.
+  const combo = {
+    name: "t1-exhausted",
+    strategy: "priority",
+    models: [
+      { kind: "model", id: "t1-exhausted-5090a", model: MODEL_5090, connectionId: CONN_5090 },
+      {
+        kind: "model",
+        id: "t1-exhausted-4070ti",
+        model: MODEL_4070TI,
+        connectionId: CONN_4070TI,
+      },
+      { kind: "model", id: "t1-exhausted-5090b", model: MODEL_5090, connectionId: CONN_5090 },
+      { kind: "model", id: "t1-exhausted-glm", model: MODEL_GLM, connectionId: CONN_GLM },
+      { kind: "model", id: "t1-exhausted-t2", model: MODEL_TIER2, connectionId: CONN_TIER2 },
+    ],
+    config: {
+      maxRetries: 0,
+      retryDelayMs: 0,
+      fallbackDelayMs: 0,
+      dispatchSequence: [
+        "t1-exhausted-5090a",
+        "t1-exhausted-4070ti",
+        "t1-exhausted-5090b",
+        "t1-exhausted-glm",
       ],
-      config: {
-        maxRetries: 0,
-        retryDelayMs: 0,
-        fallbackDelayMs: 0,
-        dispatchSequence: [
-          "t1-exhausted-5090a",
-          "t1-exhausted-4070ti",
-          "t1-exhausted-5090b",
-          "t1-exhausted-glm",
-        ],
-      },
-    };
+    },
+  };
 
-    const calls: Array<{ modelStr: string; connectionId: string | null }> = [];
-    const result = await handleComboChat({
-      body: {},
-      combo,
-      handleSingleModel: async (_body, modelStr, target?: { connectionId?: string | null }) => {
-        calls.push({ modelStr, connectionId: target?.connectionId ?? null });
-        return okResponse();
-      },
-      isModelAvailable: async () => true,
-      log: createLog(),
-      settings: null,
-      allCombos: [combo],
-    });
+  const calls: Array<{ modelStr: string; connectionId: string | null }> = [];
+  const result = await handleComboChat({
+    body: {},
+    combo,
+    handleSingleModel: async (_body, modelStr, target?: { connectionId?: string | null }) => {
+      calls.push({ modelStr, connectionId: target?.connectionId ?? null });
+      return okResponse();
+    },
+    isModelAvailable: async () => true,
+    log: createLog(),
+    settings: null,
+    allCombos: [combo],
+  });
 
-    assert.equal(result.ok, true, "request must fall through, not stall or error");
-    assert.equal(calls.length, 1, "only the reachable tier-2 target is dispatched");
-    assert.equal(
-      calls[0].connectionId,
-      CONN_TIER2,
-      "falls through to the tier-2 fallback once the sequence is exhausted"
-    );
-  } finally {
-    for (const release of releases) release();
-  }
+  assert.equal(result.ok, true, "request must fall through, not stall or error");
+  assert.equal(calls.length, 1, "only the reachable tier-2 target is dispatched");
+  assert.equal(
+    calls[0].connectionId,
+    CONN_TIER2,
+    "falls through to the tier-2 fallback once the sequence is exhausted"
+  );
 });
