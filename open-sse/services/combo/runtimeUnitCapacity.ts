@@ -6,7 +6,7 @@
  * @changes
  * - [2026-07-24] [Composer] - Initial capacity pre-check for execute-mode runtime units
  */
-import { isAccountSemaphoreFull } from "../accountSemaphore.ts";
+import { isAccountSemaphoreBlocked } from "../accountSemaphore.ts";
 import { resolveComboTargets } from "./comboStructure.ts";
 import { lookupPositiveCap } from "./concurrencyCaps.ts";
 import type {
@@ -33,19 +33,33 @@ function findComboByName(allCombos: ComboCollectionLike, name: string): ComboLik
   return getCombosList(allCombos).find((combo) => combo.name === name) || null;
 }
 
-async function isConnectionAtConcurrencyCap(
+/**
+ * True when the connection's account gate is in a GENUINE cooldown (blocked via
+ * `markBlocked`) AND a positive concurrency cap is configured — the only state
+ * that should skip a runtime unit. A merely BUSY gate (`running >= maxConcurrency`,
+ * not blocked) is NOT a skip: the request proceeds so it queues on the queueable
+ * dispatch gates (the `conn:` semaphore in executeTargetAttempt and the chatCore
+ * account semaphore) instead of being skipped outright. This is the planner
+ * ALL_TARGETS_SKIPPED fix — a brief burst on a single-slot connection queues
+ * rather than instantly overflowing to the next tier.
+ */
+async function isConnectionBlocked(
   provider: string,
   connectionId: string,
   lookupCap: CapLookup
 ): Promise<boolean> {
   const cap = await lookupCap(connectionId);
+  // No positive cap → this connection is not capacity-gated → never skip
+  // (mirrors isAccountSemaphoreFull's bypass for a missing/<=0 cap).
   if (!cap) return false;
-  return isAccountSemaphoreFull(provider, connectionId, cap);
+  return isAccountSemaphoreBlocked(provider, connectionId);
 }
 
 /**
  * Returns true when the runtime unit should be skipped because every limited
- * connection it would use is already at max_concurrent.
+ * connection it would use is in a GENUINE cooldown (blocked), NOT merely busy.
+ * A busy (not blocked) connection lets the request proceed so the queueable
+ * dispatch gates can wait for a slot instead of the request being skipped.
  */
 export async function isRuntimeUnitAtConcurrencyCap(
   unit: ResolvedComboUnit,
@@ -59,7 +73,7 @@ export async function isRuntimeUnitAtConcurrencyCap(
 ): Promise<boolean> {
   if (unit.kind === "model") {
     if (!unit.connectionId || !unit.provider) return false;
-    return isConnectionAtConcurrencyCap(unit.provider, unit.connectionId, lookupCap);
+    return isConnectionBlocked(unit.provider, unit.connectionId, lookupCap);
   }
 
   const childCombo = findComboByName(allCombos, unit.comboName);
@@ -81,7 +95,11 @@ export async function isRuntimeUnitAtConcurrencyCap(
     const cap = await lookupCap(connectionId);
     if (!cap) continue;
     sawLimitedConnection = true;
-    if (!isAccountSemaphoreFull(provider, connectionId, cap)) {
+    // Proceed as soon as ONE limited connection is NOT in a genuine cooldown
+    // (blocked). A busy (not blocked) connection is queueable, so the request
+    // proceeds to the dispatch gate rather than skipping this tier. Only when
+    // EVERY limited connection is blocked does the unit skip.
+    if (!isAccountSemaphoreBlocked(provider, connectionId)) {
       return false;
     }
   }

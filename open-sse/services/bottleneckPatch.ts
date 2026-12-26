@@ -115,32 +115,38 @@ export function applyBottleneckDoExpirePatch(): void {
     // Guard: _run is called twice for jobs with wait > 0 (first with the delay,
     // then with wait=0 when the timer fires). Without the flag, fixedDoExpire
     // would wrap itself recursively on the second call.
-    if (typeof job?.doExpire === "function" && !(job as unknown as Record<string, unknown>)._doExpirePatched) {
-      (job as unknown as Record<string, unknown>)._doExpirePatched = true;
-      const originalDoExpire = job.doExpire.bind(job);
+    if (
+      typeof job?.doExpire === "function" &&
+      !(job as unknown as Record<string, unknown>)._doExpirePatched
+    ) {
       // Bottleneck registers the job in _states under options.id (Job.js
       // states.start(this.options.id)); a bare `job.id` does not exist and
       // reading it makes the RUNNING check below always miss. options.id is
-      // stable on the job and is the key the state machine uses.
+      // stable on the job and is the key the state machine uses. A job without
+      // an id cannot be tracked in _states, so skip the doExpire patch for it.
       const jobId = job.options.id;
+      if (typeof jobId === "string") {
+        (job as unknown as Record<string, unknown>)._doExpirePatched = true;
+        const originalDoExpire = job.doExpire.bind(job);
 
-      job.doExpire = function fixedDoExpire(
-        clearGlobalState: () => void,
-        run: () => void,
-        free: () => void
-      ) {
-        // Fix: check job status, not compare ID to string "RUNNING"
-        const states = job._states;
-        const currentStatus = states?.jobStatus?.(jobId);
-        if (currentStatus === "RUNNING") {
-          states?.next?.(jobId);
-          console.warn(
-            `[bottleneck-patch] doExpire bug triggered: job ${jobId} stuck in RUNNING, ` +
-              `advanced to EXECUTING before expiry. This is the Bottleneck v2.19.5 capacity leak.`
-          );
-        }
-        return originalDoExpire(clearGlobalState, run, free);
-      };
+        job.doExpire = function fixedDoExpire(
+          clearGlobalState: () => void,
+          run: () => void,
+          free: () => void
+        ) {
+          // Fix: check job status, not compare ID to string "RUNNING"
+          const states = job._states;
+          const currentStatus = states?.jobStatus?.(jobId);
+          if (currentStatus === "RUNNING") {
+            states?.next?.(jobId);
+            console.warn(
+              `[bottleneck-patch] doExpire bug triggered: job ${jobId} stuck in RUNNING, ` +
+                `advanced to EXECUTING before expiry. This is the Bottleneck v2.19.5 capacity leak.`
+            );
+          }
+          return originalDoExpire(clearGlobalState, run, free);
+        };
+      }
     }
 
     // Now call original _run which captures the (now-patched) job.doExpire.

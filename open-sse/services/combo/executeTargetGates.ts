@@ -6,11 +6,8 @@
  *
  * @internal — not part of the public combo.ts barrel.
  */
-import {
-  getRuntimeProviderProfile,
-  isAccountSemaphoreFull,
-  isModelLocked,
-} from "../accountFallback.ts";
+import { getRuntimeProviderProfile, isModelLocked } from "../accountFallback.ts";
+import { isAccountSemaphoreBlocked } from "../accountSemaphore.ts";
 import { isProviderInCooldown } from "../providerCooldownTracker.ts";
 import { checkCredentialGate, logCredentialSkip } from "../credentialGate.ts";
 import { errorResponse } from "../../utils/error.ts";
@@ -433,10 +430,18 @@ export async function evaluateExecuteTargetGates(opts: {
     }
 
     const maxConcurrentCap = await lookupPositiveCap(connectionId);
-    if (maxConcurrentCap && isAccountSemaphoreFull(provider, connectionId, maxConcurrentCap)) {
+    // Skip ONLY on a GENUINE cooldown (the account gate is blocked via
+    // `markBlocked` — quota/rate-limit), never on a merely BUSY slot
+    // (`running >= maxConcurrency`). A busy slot is queueable: the request
+    // proceeds so the queueable dispatch gates downstream (the `conn:` semaphore
+    // in executeTargetAttempt, and the chatCore account semaphore) can wait for a
+    // slot up to queueTimeoutMs instead of the request being skipped outright.
+    // This is the planner ALL_TARGETS_SKIPPED fix — a brief burst on a single-slot
+    // connection queues rather than instantly overflowing to the next tier.
+    if (maxConcurrentCap && isAccountSemaphoreBlocked(provider, connectionId)) {
       deps.log.info(
         "COMBO",
-        `Skipping ${modelStr} — connection ${connectionId} is at max concurrency cap (${maxConcurrentCap})`
+        `Skipping ${modelStr} — connection ${connectionId} is in cooldown (max concurrency cap ${maxConcurrentCap})`
       );
       recordComboDecision(deps.traceInvocationId, {
         step: target.executionKey,

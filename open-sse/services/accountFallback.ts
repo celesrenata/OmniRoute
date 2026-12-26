@@ -459,6 +459,27 @@ export const RATE_LIMIT_TEXT_PATTERNS = [
   /频率/, // "frequency" (zh) — request-frequency throttling
 ];
 
+// A 413 whose body names a request SIZE limit is a request-shape rejection, not
+// model capacity: every account of that provider rejects the same oversized body,
+// so cooling the connection down only locks a HEALTHY account out for other
+// (smaller) requests. Live incident (2026-12-25): llama-cpp's
+// "[413]: Maximum request body size 1048576 exceeded." was classified
+// MODEL_CAPACITY → a scaled cooldown on a healthy single-slot connection → the
+// pre-dispatch gates skipped it on later requests → ALL_TARGETS_SKIPPED. The
+// pattern is deliberately narrow: it must match the body-size phrasing, NOT
+// generic "payload too large"/"entity too large" (which some providers use for
+// TPM throttling) nor rate-limit text (handled by the earlier classifier).
+export const REQUEST_BODY_SIZE_PATTERNS = [
+  /\b(?:request|body|payload|upload)\s+(?:size|length)\b[^.]{0,40}?\bexceed/i,
+  /\bmaximum\b[^.]{0,40}?\b(?:size|length|bytes)\b[^.]{0,40}?\bexceed/i,
+  /\bexceeds?\b[^.]{0,40}?\b(?:size|length|bytes)\b(?:\s+limit)?/i,
+  /\b(?:size|length)\s+(?:limit|exceeded)\b/i,
+  // Standard HTTP status phrases for the same condition (RFC 9110 413 names):
+  // a bare "Payload Too Large" / "Entity Too Large" is the status text itself —
+  // a size rejection, never a capacity signal.
+  /\b(?:payload|entity)\s+too\s+large\b/i,
+];
+
 // Parameter validation errors — model-specific constraints (different models = different limits)
 // #13757: include extra inputs and unrecognized field rejections from upstream schema validators
 export const PARAM_VALIDATION_PATTERNS = [
@@ -2213,8 +2234,28 @@ export function checkFallbackError(
   }
 
   if (status === HTTP_STATUS.NOT_ACCEPTABLE || retryableStatuses.has(status)) {
-    // 413 PAYLOAD_TOO_LARGE (TPM rate limits) should trigger fallback
+    // 413 PAYLOAD_TOO_LARGE — two distinct shapes, deliberately split:
+    //
+    // (a) A body that NAMES a request SIZE limit (llama-cpp's
+    //     "[413]: Maximum request body size 1048576 exceeded.") is a
+    //     request-shape rejection: every account of that provider rejects the
+    //     same oversized body, so the connection is HEALTHY. Cool it down and
+    //     the pre-dispatch gates skip it on later, smaller requests — the
+    //     2026-12-25 planner incident amplified one oversized request into
+    //     ALL_TARGETS_SKIPPED. Fall over to the next target with NO cooldown,
+    //     mirroring the 400/422 request-shape family (cooldownMs: 0).
+    // (b) Any OTHER 413 (generic "payload too large", TPM throttling — the
+    //     latter is usually intercepted earlier by the text classifier) keeps
+    //     the historical MODEL_CAPACITY cooldown: it may be a real capacity
+    //     signal and must not be silently dropped.
     if (status === HTTP_STATUS.PAYLOAD_TOO_LARGE) {
+      if (REQUEST_BODY_SIZE_PATTERNS.some((p) => p.test(errorStr))) {
+        return {
+          shouldFallback: true,
+          cooldownMs: 0,
+          reason: RateLimitReason.MODEL_CAPACITY,
+        };
+      }
       return buildRetryableFallback(RateLimitReason.MODEL_CAPACITY);
     }
     return buildRetryableFallback(RateLimitReason.SERVER_ERROR);

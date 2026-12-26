@@ -69,13 +69,27 @@ expect 10-30 min; log to file and poll the log, not the ssh session):
 
 ```bash
 ssh celes@192.168.42.254 "cd sources/omniroute-deploy-$SHA && \
-  nohup bash -c 'docker build -t registry.celestium.life/library/omniroute:3.8.52-<feature>-$SHA . \
+  nohup bash -c 'docker build --build-arg OMNIROUTE_BUILD_MEMORY_MB=12288 \
+    -t registry.celestium.life/library/omniroute:3.8.52-<feature>-$SHA . \
     && docker push registry.celestium.life/library/omniroute:3.8.52-<feature>-$SHA' \
     > build.log 2>&1 &"
 ```
 
 Success = `docker build` exit 0 **and** `docker push` exit 0 (check the tail of build.log).
 If only the build succeeded, you can `docker push` separately.
+
+**Build OOM at the default heap (known, intermittent — observed 2026-12-25).** The Next 16
+webpack production pass can exceed the Dockerfile's default build heap
+(`OMNIROUTE_BUILD_MEMORY_MB=6144`) and die mid-`Creating an optimized production build`
+with `FATAL ERROR: Ineffective mark-compacts near heap limit ... JavaScript heap out of
+memory` (first hit on `3.8.52-planner-queue-227a7acb1`; the same content had built fine at
+the default in earlier deploys, so it is flaky, not content-dependent). The command above
+passes `12288` from the start: 254 has 125 GB RAM (~75 GB free), so 12 GB is safe there.
+If a build does OOM anyway, re-run the same command — BuildKit's layer cache resumes from
+the cached `npm ci`/deps layers, so a retry costs minutes, not the full build. Do NOT raise
+the Dockerfile default itself: the 6144 default guards smaller CI runners (it was raised
+4096 → 6144 in #10060 for exactly this class of failure); the per-host `--build-arg`
+override is the right lever.
 
 ### 3. Update the manifest + apply
 

@@ -275,7 +275,7 @@ export async function createEmbeddingResponse(
         (n) =>
           n.prefix === provider &&
           (n.apiType === "chat" || n.apiType === "responses" || n.apiType === "embeddings") &&
-          n.baseUrl
+          Boolean(n.baseUrl)
       );
       if (matchingNode) {
         const baseUrl = String(matchingNode.baseUrl).replace(/\/+$/, "");

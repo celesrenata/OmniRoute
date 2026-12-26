@@ -64,6 +64,9 @@ import {
   isStreamEarlyEofErrorBody,
   isLocalKeyPolicyBreachErrorBody,
   isLocalQueueCapacityErrorBody,
+  isCapacityBusyError,
+  DEFAULT_CAPACITY_QUEUE_BUDGET_MS,
+  DEFAULT_CAPACITY_QUEUE_MAX_RETRIES,
   toRecordedTarget,
   resolveDelayMs,
   resolvePersistedConnectionCooldownSkipReason,
@@ -150,6 +153,22 @@ export async function executeTargetAttempt(opts: {
           target
         ),
     });
+
+  // Capacity-queue state (single-slot local model busy, 2026-12-25 planner
+  // incident). A 5xx whose body says "at capacity" is a BUSY signal, not a model
+  // failure: the loop retries the SAME target with bounded backoff (a real queue)
+  // instead of lockout+skip+cascade. Bounded by a wall-clock budget AND a retry
+  // count so a genuinely-dead model can't queue forever; the retry delay bounds
+  // the queue against hot-looping. See comboPredicates.DEFAULT_CAPACITY_QUEUE_*.
+  const capacityQueueBudgetMs = resolveDelayMs(
+    deps.config.capacityQueueBudgetMs,
+    DEFAULT_CAPACITY_QUEUE_BUDGET_MS
+  );
+  const capacityQueueMaxRetries = Math.floor(
+    Number(deps.config.capacityQueueMaxRetries ?? DEFAULT_CAPACITY_QUEUE_MAX_RETRIES)
+  );
+  let capacityQueueRetries = 0;
+  const capacityQueueStartMs = Date.now();
 
   // Retry loop for transient errors
   for (let retry = 0; retry <= deps.maxRetries; retry++) {
@@ -1007,6 +1026,66 @@ export async function executeTargetAttempt(opts: {
         await resolveComboDailyReset(provider)
       );
       const { cooldownMs } = fallbackResult;
+      // Capacity-busy 5xx is a BUSY signal, not a model failure: the queue path
+      // below retries the SAME target, so no exhaustion/lockout side effects may
+      // be recorded — a recorded lockout makes every LATER request skip this
+      // target pre-dispatch ("all targets were skipped", 2026-12-25 22:20
+      // incident: the queue's own retry was skipped by the state the busy 503
+      // just recorded). Compute the queue decision here, BEFORE any state
+      // mutation.
+      const willQueueCapacityBusy =
+        isCapacityBusyError(result.status, errorText) &&
+        capacityQueueRetries < capacityQueueMaxRetries &&
+        Date.now() - capacityQueueStartMs < capacityQueueBudgetMs;
+      if (willQueueCapacityBusy) {
+        capacityQueueRetries++;
+        const queueDelayMs = Math.min(
+          retryDelayMs * 2 ** Math.min(capacityQueueRetries - 1, 6),
+          30_000
+        );
+        deps.log.info(
+          "COMBO",
+          `${modelStr} is busy (capacity) — queuing (attempt ${capacityQueueRetries}/${capacityQueueMaxRetries}) in ${queueDelayMs}ms`
+        );
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, queueDelayMs);
+          deps.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve(undefined);
+            },
+            { once: true }
+          );
+        });
+        if (deps.signal?.aborted) {
+          deps.log.info("COMBO", `Client disconnected during capacity queue — aborting`);
+          return { ok: false, response: errorResponse(499, "Client disconnected") };
+        }
+        // Queue without touching the retry counter: the queue has its OWN
+        // budget (capacityQueueBudgetMs / capacityQueueMaxRetries) and must not
+        // be cut off by the fleet's maxRetries=1 (2026-12-25 22:20 incident:
+        // every request logged "queuing (attempt 1/8)" then died — the queue
+        // retry landed on an exhausted loop).
+        retry--;
+        continue;
+      }
+      // The capacity queue's OWN budget (capacityQueueBudgetMs /
+      // capacityQueueMaxRetries) is the ONLY bound on a capacity-busy 5xx — it
+      // must never chain onto the generic transient retry path below (the 503
+      // is transient, so that path would keep re-dispatching: observed 5/6/2
+      // attempts instead of the queue budget's 3/5/1). When the budget is
+      // spent, stop the loop cleanly: a busy model is not a failure signal at
+      // any point, so nothing is recorded (no lockout, no provider breaker, no
+      // provider cooldown) and the caller gets null — cascade to the next
+      // target is the combo loop's job, never the queue's.
+      if (isCapacityBusyError(result.status, errorText)) {
+        deps.log.warn(
+          "COMBO",
+          `${modelStr} capacity queue budget spent (${capacityQueueRetries}/${capacityQueueMaxRetries} retries, ${Date.now() - capacityQueueStartMs}ms) — giving up on this target without recording failure state`
+        );
+        return null;
+      }
       const targetFailure = applyComboTargetExhaustion(target, {
         result,
         fallbackResult,
@@ -1139,7 +1218,13 @@ export async function executeTargetAttempt(opts: {
       const nextTarget = state.orderedTargets[i + 1];
       const sameProviderNext =
         typeof nextTarget?.provider === "string" && nextTarget.provider === provider;
+      // Capacity-busy 5xx is a BUSY signal the combo loop QUEUES on — never a
+      // provider failure. Local providers trip the breaker at 2 failures, so
+      // three concurrent busy hits on the single-slot model would OPEN the
+      // llama-cpp breaker and cascade the whole provider (2026-12-25 incident).
+      const isCapacityBusy = isCapacityBusyError(result.status, errorText);
       if (
+        !isCapacityBusy &&
         shouldRecordProviderBreakerFailure({
           isStreamReadinessFailure,
           isStreamEarlyEof,
@@ -1182,6 +1267,30 @@ export async function executeTargetAttempt(opts: {
         !isTokenLimitBreach &&
         !scopedFailure &&
         [408, 429, 500, 502, 503, 504].includes(result.status);
+
+      // Capacity-queue intercept (2026-12-25 planner incident): a single-slot
+      // local model (llama-cpp / vllm / ollama-local) that is already grinding a
+      // request answers a concurrent one with its OWN busy message — e.g.
+      // `[503]: deepseek-v41-1017 is at capacity (1/1)`. That is a "the model is
+      // BUSY, try again later" signal, NOT a model failure. The historical path
+      // classified it as a plain SERVER_ERROR → model-only lockout (3s) + target
+      // skip → "All models failed" → cascade into tier-3, so one busy single-slot
+      // model took the whole planner path down across every replica.
+      //
+      // Tolerant behavior (operator decision: pure queue): retry the SAME target
+      // with bounded backoff instead of lockout+skip+cascade. The retry delay
+      // bounds the queue against hot-looping; the wall-clock budget + retry count
+      // bound it so a genuinely-dead model can't queue forever. When the budget
+      // is exhausted we fall through to the normal transient path (lockout +
+      // skip + cascade), so a truly-dead model still fails over.
+      // NOTE: the capacity-queue intercept for a busy 5xx runs ABOVE, before
+      // any failure side effects (exhaustion sets, lockout, breaker) are
+      // recorded — a queued retry must not inherit failure state from the
+      // busy signal it is retrying against. When the queue budget is spent the
+      // loop stops cleanly BEFORE reaching this path (see the budget-spent
+      // guard): a busy model is never a failure signal at any point, so no
+      // lockout/skip/breaker state is ever recorded from it.
+
       // failoverBeforeRetry means what it says: prefer the next sibling
       // target over hammering this one again. Without this check, a
       // transient error always re-hit the SAME model up to maxRetries
@@ -1229,6 +1338,10 @@ export async function executeTargetAttempt(opts: {
         // Record model lockout immediately on the first transient failure —
         // once the model is cooling down, retrying it would waste an upstream
         // call and extend the cooldown via exponential backoff.
+        // A capacity-busy 5xx is NEVER locked out (see isCapacityBusy): the
+        // queue path above retried it and the fall-through here must not bench
+        // the model for every later request ("all targets were skipped",
+        // 2026-12-25 22:20 incident).
         let lockoutRecorded = false;
         if (
           !protectedPriorityTarget &&
@@ -1236,7 +1349,8 @@ export async function executeTargetAttempt(opts: {
           rawModel &&
           retry === 0 &&
           !scopedFailure &&
-          !isConnectionScopedClaudeQuota
+          !isConnectionScopedClaudeQuota &&
+          !isCapacityBusy
         ) {
           const mlSettings = resolveModelLockoutSettings(deps.settings);
           if (mlSettings.enabled && mlSettings.errorCodes.includes(result.status)) {
@@ -1324,7 +1438,16 @@ export async function executeTargetAttempt(opts: {
       if (i > 0) state.fallbackCount++;
       // Wire combo failures into the resilience dashboard (model-level lockout)
       // alongside the provider-level cooldown below — they govern different scopes.
-      if (provider && rawModel && !scopedFailure && !isConnectionScopedClaudeQuota) {
+      // A capacity-busy 5xx is never locked out here either: the queue retried
+      // it, and a recorded busy-lockout benches every later request
+      // pre-dispatch ("all targets were skipped", 2026-12-25 22:20 incident).
+      if (
+        provider &&
+        rawModel &&
+        !scopedFailure &&
+        !isConnectionScopedClaudeQuota &&
+        !isCapacityBusy
+      ) {
         const mlSettings = resolveModelLockoutSettings(deps.settings);
         if (mlSettings.enabled && mlSettings.errorCodes.includes(result.status)) {
           recordModelLockoutFailure(

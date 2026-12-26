@@ -86,6 +86,10 @@ import {
   isProviderModelUnsupported400,
 } from "@omniroute/open-sse/services/accountFallback.ts";
 import { isSharedWalletCredits402 } from "@omniroute/open-sse/services/accountFallback/sharedWalletCredits.ts";
+import {
+  isCapacityBusyError,
+  isTransientSocketCloseError,
+} from "@omniroute/open-sse/services/combo/comboPredicates.ts";
 import { isOpencodeFreeTierRefusalForProvider } from "@omniroute/open-sse/executors/opencodeGeoBlock.ts";
 import { isOpencodeFreeTierSkipped } from "@omniroute/open-sse/services/opencodeFreeTierSkip.ts";
 import { isLocalProvider } from "@omniroute/open-sse/config/providerRegistry.ts";
@@ -2696,6 +2700,21 @@ export async function markAccountUnavailable(
   try {
     await currentMutex;
 
+    // Capacity-busy 5xx is a BUSY signal, not an account failure (2026-12-25
+    // planner incident): the per-model lockout branch below would bench the
+    // model for the whole busy window (Model-only lockout ... 503 server_error
+    // 3s) and every LATER request would skip the target pre-dispatch ("all
+    // targets were skipped"). Rotate/queue without recording any state —
+    // mirrors the 500-skip branch further down (no lockout, connection stays
+    // active for sibling models).
+    if (isCapacityBusyError(status, errorText)) {
+      log.info(
+        "AUTH",
+        `Capacity-busy ${status} for ${provider ?? "unknown"}:${model ?? "n/a"} — no model lockout recorded (busy signal, not a failure)`
+      );
+      return { shouldFallback: true, cooldownMs: 0 };
+    }
+
     // STRICT_ZERO_COST: this connection just failed (whatever the reason) —
     // drop any cached "SAFE" free-allowance reading for it immediately rather
     // than waiting out the TTL, so the very next candidate-pool build reads a
@@ -3049,7 +3068,17 @@ export async function markAccountUnavailable(
       // 0 hot-loops the failing upstream (broke resilience-http-e2e on the PR).
       // The empty-stream 502 is synthesized by OmniRoute, not the provider: locking
       // the model benched healthy accounts and emptied the combo (incident 2026-09-21).
-      if (status === 500 || isSyntheticEmptyStreamFailure(status, errorText)) {
+      // A transport socket close (`terminated` / "socket hang up" / ECONNRESET) is
+      // the same class: the connection dropped AFTER the response was produced, so
+      // it says nothing about the model's health. Locking the model benched the
+      // single-slot planner target for the whole window (2026-12-25/26 incident:
+      // `Model-only lockout ... 502 server_error` on a clean post-content
+      // `terminated`), and every later request skipped it.
+      if (
+        status === 500 ||
+        isSyntheticEmptyStreamFailure(status, errorText) ||
+        isTransientSocketCloseError(status, errorText)
+      ) {
         updateProviderConnection(connectionId, {
           lastErrorType: reason,
           lastError: `Model ${model} ${reason}`,
