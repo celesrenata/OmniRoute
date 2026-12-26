@@ -576,6 +576,30 @@ export function isCapacityBusyError(status: number, errorText: string): boolean 
   return /\bat capacity\b/i.test(errorText);
 }
 
+/**
+ * A transport-level socket close between OmniRoute and an upstream that finished
+ * its response — undici `terminated`, "socket hang up", "other side closed",
+ * `ECONNRESET`, `UND_ERR_SOCKET`. The 2026-12-25/26 planner incident: a long
+ * single-slot llama-cpp stream produced its first content, the combo logged
+ * success (terminal 200) at header level, the local proxy finished cleanly, then
+ * the body socket was destroyed ~17s later with `TypeError: terminated`. That
+ * surfaced as a 502 whose message is the bare transport word, and the auth layer
+ * benched the model for the whole window (`Model-only lockout ... 502
+ * server_error`) — the same state-poisoning class as the capacity-busy 503.
+ *
+ * A socket drop says something about the connection at that moment, NOT about
+ * the model's health, so it must never record a model lockout. Deliberately
+ * narrow: only the established transport-close signatures (mirroring
+ * `isRetryableStreamError` in open-sse/services/streamRecovery.ts and the
+ * `PROXY_UNREACHABLE_ERROR_CODES` set). A genuine provider 502 (e.g. "Bad
+ * gateway" with no transport wording) keeps the lockout path.
+ */
+export function isTransientSocketCloseError(status: number, errorText: string): boolean {
+  if (status < 500 || status > 599) return false;
+  if (typeof errorText !== "string" || !errorText) return false;
+  return /terminated|socket hang up|other side closed|econnreset|und_err_socket/i.test(errorText);
+}
+
 /** Local limiter capacity is not an upstream/provider failure and must not cascade. */
 export function isLocalQueueCapacityErrorBody(errorBody: unknown): boolean {
   if (!errorBody || typeof errorBody !== "object") return false;
